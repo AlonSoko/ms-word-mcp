@@ -83,3 +83,44 @@ def test_numbers_take_the_styles_form():
     assert M.numbers_text([8, 7, 21, 22, 23], paren) == "(7, 8, 21–23)"
     bare = {"format": "numeric", "open": "", "close": "", "separator": ","}
     assert M.numbers_text([3, 1], bare) == "1,3"
+
+
+def _entry(key="Ebi2021", **extra):
+    entries = {e["key"]: e for e in M.parse_bibtex(open(BIB, encoding="utf-8").read())}
+    item = M.bib_to_item(entries[key], f"id-{key}")
+    return {"id": item["id"], "itemData": item, "isTemporary": False, **extra}
+
+
+def test_reference_details_as_mendeley_cite_writes_them():
+    e = _entry()
+    M.apply_details(e, M.ReferenceDetails(reference="x", locator="5", prefix="see"))
+    assert M.ordered(e) == {"id": e["id"], "itemData": e["itemData"], "prefix": "see", "locator": "5",
+                            "label": "page", "isTemporary": False}
+    assert list(M.ordered(e)) == ["id", "itemData", "prefix", "locator", "label", "isTemporary"]
+    assert M.is_edited([e]) and not M.is_edited([_entry()])
+    M.apply_details(e, M.ReferenceDetails(reference="x", locator="", prefix="", suppress_author=True))
+    assert {k for k in e if k in M.EXTRAS} == {"suppress-author"}
+    with pytest.raises(ValueError, match="cannot both"):
+        M.apply_details(e, M.ReferenceDetails(reference="x", author_only=True))
+
+
+def test_a_reference_of_a_citation_is_found_by_id_doi_pmid_or_label():
+    entries = [_entry("Ebi2021"), _entry("Burnstock2006")]
+    assert M.find_in(entries, "id-Burnstock2006") == 1
+    assert M.find_in(entries, "10.1016/S0140-6736(21)01208-3") == 0
+    assert M.find_in(entries, "pmid:16402102") == 1
+    assert M.find_in(entries, "ebi et al., 2021") == 0
+    with pytest.raises(ValueError, match="not one of this citation's references"):
+        M.find_in(entries, "Mucke2020")
+
+
+def test_an_author_date_stand_in():
+    a = _entry("Ebi2021", prefix="see", locator="5", label="page")
+    b = _entry("Burnstock2006", **{"suppress-author": True})
+    assert M.author_date_text([a, b]) == "(see Ebi et al., 2021, p. 5; 2006)"
+
+
+def test_a_change_must_change_something():
+    with pytest.raises(ValidationError, match="Nothing to change"):
+        M.SetCitationInput(citation=1)
+    assert M.SetCitationInput(citation=1, details=[{"reference": "a", "locator": "5"}]).details[0].label is None

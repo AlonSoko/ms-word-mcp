@@ -12,6 +12,7 @@ from ms_word_mcp.tools import content_controls as cc
 def run(lc) -> None:
     """`lc` is scripts/live_check.py: step(), call_document and the tool modules."""
     citation_steps(lc)
+    edit_steps(lc)
     style_steps(lc)
     format_steps(lc)
 
@@ -32,13 +33,13 @@ def citation_steps(lc) -> None:
         if "error" in made:
             return
         lc.step("a citation of a new reference, right after a word", M._insert_citation_impl, 1,
-             ["Ebi2021"], "warming", None, "end", bib, False, undo="Insert citation",
+             ["Ebi2021"], "warming", None, "end", bib, False, [], undo="Insert citation",
              check=lambda o: o.get("text") == "[1]" and "no Mendeley bibliography" in " ".join(o.get("warnings", [])))
         lc.step("one of two references at the end of a paragraph", M._insert_citation_impl, 2,
-             ["Mucke2020", "10.1038/sj.bjp.0706429"], None, None, "end", bib, False,
+             ["Mucke2020", "10.1038/sj.bjp.0706429"], None, None, "end", bib, False, [],
              undo="Insert citation", check=lambda o: o.get("text") == "[2,3]")
         lc.step("a reference cited again keeps its number and id", M._insert_citation_impl, 3,
-             ["Ebi2021"], "Purines", None, "end", bib, False, undo="Insert citation",
+             ["Ebi2021"], "Purines", None, "end", bib, False, [], undo="Insert citation",
              check=lambda o: o.get("text") == "[1]")
         lc.step("three citations of three references", M._list_citations_impl, 1, 50,
              check=lambda o: shown(o) == ["[1]", "[2,3]", "[1]"] and o["references"] == 3
@@ -48,13 +49,13 @@ def citation_steps(lc) -> None:
              check=lambda o: [p["text"] for p in o["paragraphs"]] ==
              ["Global warming[1] harms health.", "Heat waves kill.[2,3]", "Purines[1] signal."])
         lc.step("one before them all comes first", M._insert_citation_impl, 1, ["WMO2026"], None,
-             "Global", "end", bib, False, undo="Insert citation",
+             "Global", "end", bib, False, [], undo="Insert citation",
              check=lambda o: o.get("text") == "[1]" and "3 other citation(s)" in " ".join(o.get("warnings", [])))
         lc.step("the others are listed as Mendeley's refresh will number them", M._list_citations_impl,
              1, 50, check=lambda o: shown(o) == ["[1]", "[1]", "[2,3]", "[1]"]
              and [c.get("after_refresh") for c in o["citations"]] == [None, "[2]", "[3,4]", "[2]"])
         lc.step("renumbered on request", M._insert_citation_impl, 2, ["Ebi2021"], "Heat", None,
-             "end", bib, True, undo="Insert citation",
+             "end", bib, True, [], undo="Insert citation",
              check=lambda o: o.get("text") == "[2]" and o.get("renumbered") == 3)
         lc.step("every citation as the refresh will have it", M._list_citations_impl, 1, 50,
              check=lambda o: shown(o) == ["[1]", "[2]", "[2]", "[3,4]", "[2]"] and "note" not in o)
@@ -62,10 +63,62 @@ def citation_steps(lc) -> None:
              "heat", bib, 10, check=lambda o: {(r["label"], r["source"]) for r in o["references"]}
              >= {("Ebi et al., 2021", "document"), ("Mücke & Litvinovitch, 2020", "document")})
         lc.step("a reference that is nowhere", M._insert_citation_impl, 1, ["Nobody2030"], None,
-             None, "end", bib, False, check=lambda o: "Nobody2030" in o.get("error", ""))
+             None, "end", bib, False, [], check=lambda o: "Nobody2030" in o.get("error", ""))
         lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
              check=lambda o: o.get("page") == 1)
         lc.step("close the document for Mendeley citations", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def edit_steps(lc) -> None:
+    """A citation changed in place: references added and taken out, a locator,
+    a prefix, a new citation with a locator, and what is refused."""
+    bib = str(F.BIB)
+    other = lc.step("a document for changing citations", lc.documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    texts = lambda o: [c["text"] for c in o.get("citations", [])]  # noqa: E731
+    try:
+        lc.step("three paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": "Heat harms.", "style": "Normal"}, {"text": "Germany adapts.", "style": "Normal"},
+                 {"text": "Purines signal.", "style": "Normal"}], None, None)
+        for index, key in ((1, "Ebi2021"), (2, "Mucke2020"), (3, "Burnstock2006")):
+            lc.step(f"a citation of {key}", M._insert_citation_impl, index, [key], None, None, "end",
+                    bib, False, [], undo="Insert citation")
+        lc.step("a reference added to the first, the others renumbered", M._set_citation_impl, 1,
+                ["Burnstock2006"], [], [], bib, True, undo="Change citation",
+                check=lambda o: o.get("text") == "[1,2]" and o.get("added") == ["Burnstock, 2006"]
+                and o.get("renumbered") == 2)
+        lc.step("numbered as Mendeley Cite will", M._list_citations_impl, 1, 50,
+                check=lambda o: texts(o) == ["[1,2]", "[3]", "[2]"] and "note" not in o)
+        lc.step("one taken out of it", M._set_citation_impl, 1, [], ["Ebi et al., 2021"], [], None, True,
+                undo="Change citation",
+                check=lambda o: o.get("text") == "[1]" and o.get("removed") == ["Ebi et al., 2021"])
+        lc.step("a page and a prefix for one", M._set_citation_impl, 2, [], [],
+                [M.ReferenceDetails(reference="10.3390/IJERPH17217862", locator="5", prefix="see")],
+                None, False, undo="Change citation",
+                check=lambda o: o.get("text") == "[2]" and o["references"][0].get("locator") == "5"
+                and o["references"][0].get("label") == "page" and "locators" in o["warnings"][0])
+        lc.step("read back as Mendeley Cite keeps it", M._list_citations_impl, 2, 1,
+                check=lambda o: o["citations"][0]["references"][0].get("prefix") == "see"
+                and "after_refresh" not in o["citations"][0]
+                and M.citations()[1]["data"]["isEdited"] is True)
+        lc.step("a new citation with a chapter", M._insert_citation_impl, 3, ["Mucke2020"], None, None,
+                "start", bib, False, [M.ReferenceDetails(reference="Mucke2020", locator="3", label="chapter")],
+                undo="Insert citation",
+                check=lambda o: o.get("text") == "[2]" and o["references"][0].get("label") == "chapter")
+        lc.step("emptying a citation is refused", M._set_citation_impl, 1, [], ["Burnstock, 2006"], [],
+                None, False, check=lambda o: "delete it instead" in o.get("error", ""))
+        lc.step("a citation that is not there", M._set_citation_impl, 9, ["Ebi2021"], [], [], bib, False,
+                check=lambda o: "There is no citation 9" in o.get("error", ""))
+        lc.step("the paragraphs read with them", lc.text._get_paragraphs_impl, 1, 3, False,
+                check=lambda o: [p["text"] for p in o["paragraphs"]]
+                == ["Heat harms.[1]", "Germany adapts.[2]", "[2]Purines signal.[1]"])
+        lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
+                check=lambda o: o.get("page") == 1)
+        lc.step("close the document for changing citations", lc.documents._close_document_impl, False)
     finally:
         lc.call_document.reset(token)
 
@@ -83,7 +136,7 @@ def style_steps(lc) -> None:
                 [{"text": "Heat harms.", "style": "Normal"}, {"text": "Purines signal.", "style": "Normal"}],
                 None, None)
         made = lc.step("a first citation", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end",
-                       bib, False, undo="Insert citation")
+                       bib, False, [], undo="Insert citation")
         if "error" in made:
             return
         c = M.citations()[0]
@@ -93,7 +146,7 @@ def style_steps(lc) -> None:
                 check=lambda o: o["style"]["format"] == "author-date" and "numbers" in o
                 and "after_refresh" not in o["citations"][0])
         lc.step("a new citation gets its authors and year, nothing renumbered", M._insert_citation_impl,
-                2, ["Mucke2020", "Burnstock2006"], None, None, "end", bib, True, undo="Insert citation",
+                2, ["Mucke2020", "Burnstock2006"], None, None, "end", bib, True, [], undo="Insert citation",
                 check=lambda o: o.get("text") == "(Mücke & Litvinovitch, 2020; Burnstock, 2006)"
                 and not o.get("renumbered") and "author-date" in o["warnings"][0])
         lc.step("the first one kept its text", M._list_citations_impl, 1, 50,

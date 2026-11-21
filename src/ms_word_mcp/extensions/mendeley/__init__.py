@@ -121,6 +121,114 @@ def with_text(data: dict, text: str) -> dict:
     return {**data, "manualOverride": {**data["manualOverride"], "citeprocText": text}}
 
 
+#: What a cited reference may carry besides its data, in the order Mendeley Cite
+#: writes it (its `Bm()`); any of these makes the citation `isEdited` (its `Pm()`).
+EXTRAS = ("prefix", "suffix", "locator", "label", "suppress-author", "author-only")
+#: CSL's locator labels, as Mendeley Cite offers them, and their short forms.
+LABELS = {"book": "bk.", "chapter": "chap.", "column": "col.", "figure": "fig.", "folio": "f.",
+          "issue": "no.", "line": "l.", "note": "n.", "opus": "op.", "page": "p.",
+          "paragraph": "para.", "part": "pt.", "section": "sec.", "sub verbo": "s.v.",
+          "verse": "v.", "volume": "vol."}
+
+
+def ordered(entry: dict) -> dict:
+    """A cited reference's keys in Mendeley Cite's order: id, itemData, the extras, the rest."""
+    head = [k for k in ("id", "itemData", *EXTRAS) if k in entry]
+    return {k: entry[k] for k in head + [k for k in entry if k not in head]}
+
+
+def is_edited(entries: list[dict]) -> bool:
+    return any(bool(e.get(k)) for e in entries for k in EXTRAS if k != "label")
+
+
+def apply_details(entry: dict, d) -> None:
+    """A reference's locator, label, prefix, suffix and author display, as given
+    (None leaves one as it is; "" or False takes it off)."""
+    for key, value in (("prefix", d.prefix), ("suffix", d.suffix), ("locator", d.locator)):
+        if value is None:
+            continue
+        if value == "":
+            entry.pop(key, None)
+            if key == "locator":
+                entry.pop("label", None)
+        else:
+            entry[key] = value
+    if d.label is not None:
+        entry["label"] = d.label
+    elif entry.get("locator") and "label" not in entry:
+        entry["label"] = "page"
+    for key, value in (("suppress-author", d.suppress_author), ("author-only", d.author_only)):
+        if value is True:
+            entry[key] = True
+        elif value is False:
+            entry.pop(key, None)
+    if entry.get("suppress-author") and entry.get("author-only"):
+        raise ValueError(f"{label(entry['itemData'])}: suppress_author and author_only cannot both "
+                         "be set. Nothing was changed.")
+
+
+def find_in(entries: list[dict], spec: str) -> int:
+    """Which of a citation's references `spec` names: by id, DOI, PMID or label."""
+    kind, value = _kind(spec)
+    for i, e in enumerate(entries):
+        item = e["itemData"]
+        if (e["id"] == spec.strip() or (kind == "doi" and norm_doi(item.get("DOI", "")) == value)
+                or (kind == "pmid" and str(item.get("PMID", "")) == value)
+                or label(item).lower() == spec.strip().lower()):
+            return i
+    raise ValueError(f"'{spec}' is not one of this citation's references "
+                     f"({'; '.join(label(e['itemData']) for e in entries)}). Nothing was changed.")
+
+
+def locate(entries: list[dict], spec: str, doc_items: dict[str, dict], bib_file: str | None) -> int:
+    """find_in(), or a reference named by its BibTeX key: resolved as
+    word_insert_citation resolves it, then found by its id."""
+    try:
+        return find_in(entries, spec)
+    except ValueError:
+        if not bib_file:
+            raise
+        found, _ = resolve([spec], doc_items, bib_file)
+        return find_in(entries, found[0]["id"])
+
+
+def predictable(c: dict) -> bool:
+    """Whether Mendeley Cite's text for a citation is its numbers alone: not when
+    a reference has a locator, prefix or suffix, or its text is set by hand."""
+    data = c["data"] or {}
+    return (not is_edited(data.get("citationItems", []))
+            and not (data.get("manualOverride") or {}).get("isManuallyOverridden"))
+
+
+def author_date_text(entries: list[dict]) -> str:
+    """A stand-in for an author-date citation, until Mendeley Cite writes it:
+    "(see Ebi et al., 2021, p. 5)"."""
+    parts = []
+    for e in entries:
+        item = e["itemData"]
+        text = label(item)
+        if e.get("suppress-author"):
+            text = str(year_of(item) or "n.d.")
+        elif e.get("author-only"):
+            text = text.rsplit(",", 1)[0]
+        if e.get("locator"):
+            text += f", {LABELS.get(e.get('label', 'page'), e.get('label', ''))} {e['locator']}".replace("  ", " ")
+        if e.get("prefix"):
+            text = f"{e['prefix']} {text}"
+        if e.get("suffix"):
+            text = f"{text} {e['suffix']}"
+        parts.append(text)
+    return "(" + "; ".join(parts) + ")"
+
+
+def reference_view(entry: dict) -> dict:
+    out = summary(entry["itemData"])
+    for key in EXTRAS:
+        if key in entry:
+            out[key.replace("-", "_")] = entry[key]
+    return out
+
+
 def year_of(item: dict):
     parts = (item.get("issued") or {}).get("date-parts") or [[None]]
     return parts[0][0] if parts and parts[0] else None
@@ -417,11 +525,12 @@ def citation_view(c: dict, expected: list[int] | None, style: dict | None = None
         if c.get("field", {}).get("desktop_ids"):
             out["desktop_ids"] = c["field"]["desktop_ids"]
         return out
-    out["references"] = [summary(it["itemData"]) for it in c["data"]["citationItems"]]
+    out["references"] = [reference_view(it) for it in c["data"]["citationItems"]]
     # A Desktop citation's text is in its own style's form ("1", "(Smith, 2001)"):
     # what Mendeley Cite will show is only known for its own citations.
     numeric = (style or fmt.NUMERIC)["format"] == "numeric"
-    if numeric and c.get("source") == "control" and expected and numbers_text(expected, style) != c["text"]:
+    if (numeric and c.get("source") == "control" and expected and predictable(c)
+            and numbers_text(expected, style) != c["text"]):
         out["after_refresh"] = numbers_text(expected, style)
     return out
 
@@ -462,11 +571,59 @@ class InsertCitationInput(Input):
         "Also give the citations after it the numbers Mendeley Cite's refresh will give them. "
         "Left out, they keep theirs until that refresh, which is also what rebuilds the "
         "bibliography."))
+    details: list[ReferenceDetails] = Field([], max_length=30, description=(
+        "For references of the new citation: locator (\"[7, p. 5]\"), label, prefix (\"see\"), "
+        "suffix, and showing the authors or not."))
 
     @model_validator(mode="after")
     def _one_place(self):
         if self.after is not None and self.before is not None:
             raise ValueError("Give `after` or `before`, not both.")
+        return self
+
+    @field_validator("bib_file")
+    @classmethod
+    def _full(cls, value):
+        if value is not None and not os.path.isabs(value) and value[1:3] not in (":\\", ":/"):
+            raise ValueError("bib_file must be a full path.")
+        return value
+
+
+class ReferenceDetails(Input):
+    reference: Trimmed = Field(..., min_length=1, max_length=300, description=(
+        "Which reference of the citation: its id, DOI, PMID or label (\"Ebi et al., 2021\")."))
+    locator: str | None = Field(None, max_length=100, description=(
+        "Where in it: \"5\", \"12-14\". \"\" takes it off."))
+    label: Literal[tuple(LABELS)] | None = Field(None, description=(  # type: ignore[valid-type]
+        "What the locator counts (page when left out)."))
+    prefix: str | None = Field(None, max_length=200, description="Text before it: \"see\". \"\" takes it off.")
+    suffix: str | None = Field(None, max_length=200, description="Text after it. \"\" takes it off.")
+    suppress_author: bool | None = Field(None, description=(
+        "Show it without its authors (\"Smith (2021) found...\" written as \"Smith [7]\" or "
+        "\"Smith (2021)\")."))
+    author_only: bool | None = Field(None, description="Show only its authors.")
+
+
+class SetCitationInput(Input):
+    citation: int = Field(..., ge=1, description="The citation, as word_list_citations numbers it (`nth`).")
+    add: list[Trimmed] = Field([], max_length=30, description=(
+        "References to add to it, each by its id, DOI, PMID or BibTeX key (as word_insert_citation "
+        "takes them)."))
+    remove: list[Trimmed] = Field([], max_length=30, description=(
+        "References to take out of it, by id, DOI, PMID or label."))
+    details: list[ReferenceDetails] = Field([], max_length=30, description=(
+        "For references of the citation (added ones too): locator, label, prefix, suffix, "
+        "and showing the authors or not."))
+    bib_file: Trimmed | None = Field(None, description=(
+        "Full path of a BibTeX file exported from Mendeley Reference Manager, for an added "
+        "reference not yet cited in the document."))
+    renumber: bool = Field(False, description=(
+        "Also give the other citations the numbers Mendeley Cite's refresh will give them."))
+
+    @model_validator(mode="after")
+    def _something(self):
+        if not (self.add or self.remove or self.details):
+            raise ValueError("Nothing to change: give `add`, `remove` or `details`.")
         return self
 
     @field_validator("bib_file")
@@ -535,7 +692,7 @@ def listing(cites: list[dict], start: int, limit: int, bibliography: bool,
         out["in_notes"] = IN_NOTES.format(n=found["in_notes"]) + " They are not listed."
     stale = sum(1 for c, e in zip(cites, expected)
                 if style["format"] == "numeric" and c.get("source") == "control" and c["data"]
-                and numbers_text(e, style) != c["text"])
+                and predictable(c) and numbers_text(e, style) != c["text"])
     if stale:
         out["note"] = (f"{stale} citation(s) show other numbers than Mendeley Cite's refresh will "
                        "give them (`after_refresh`). " + REFRESH)
@@ -878,46 +1035,132 @@ def _find_references_impl(query, bib_file, limit):
     return find_answer(citations(), query, bib_file, limit)
 
 
-def _insert_citation_impl(index, references, after, before, position, bib_file, renumber):
-    scanned = scan()
-    style, found = scanned["style"], scanned["citations"]
-    items, notes = resolve(references, document_items(found), bib_file)
-    numeric = style["format"] == "numeric"
-    # Not numeric: the authors and years as a stand-in, until Mendeley Cite writes it.
-    first = PENDING if numeric else "(" + "; ".join(label(i) for i in items) + ")"
-    at = cc.place(index, after, before, position)
-    data = new_citation(items, first)
-    cc.add(at, "rich_text", encode_tag(data), "", first)
+def settle(mine_id: str, style: dict, renumber: bool) -> tuple[dict, int, int, list[dict]]:
+    """After a citation changed: its numbers (a numeric style), and the others'
+    when `renumber`. (the citation, how many renumbered, how many left stale, all)."""
     found = citations()
-    renumbered, stale, mine = 0, 0, None
+    numeric = style["format"] == "numeric"
+    stale, mine, todo = 0, None, []
     for c, nums in zip(found, numbering(found)):
-        text = numbers_text(nums, style) if numeric else None
-        if c["data"] and c["data"]["citationID"] == data["citationID"]:
+        is_mine = bool(c["data"]) and c["data"]["citationID"] == mine_id
+        if is_mine:
             mine = c
-            if not numeric:
-                continue
-        elif not numeric or text == c["text"]:
+        if not numeric or not (is_mine or predictable(c)):
             continue
-        elif not renumber or c.get("version") != "v3":
+        text = numbers_text(nums, style)
+        if text == c["text"]:
+            continue
+        if not is_mine and (not renumber or c.get("version") != "v3"):
             stale += 1
             continue
+        todo.append((c, text))
+    # From the end back: a text that grows or shrinks moves nothing before it.
+    for c, text in reversed(todo):
         c["start"], c["end"] = cc.update(c["start"], tag=encode_tag(with_text(c["data"], text)),
                                          text=text)
         c["text"] = text
-        if c is not mine:
-            renumbered += 1
-    cc.show(mine["start"], mine["end"])
-    older = sum(1 for c in found if c.get("version") != "v3")
-    out = insert_answer(index, mine, items, notes, renumbered, stale, has_bibliography(), older)
-    if not numeric:
-        out.setdefault("warnings", []).insert(0, (
+    if todo:
+        found = citations()
+        mine = next(c for c in found if c["data"] and c["data"]["citationID"] == mine_id)
+    renumbered = sum(1 for c, _ in todo if c["data"]["citationID"] != mine_id)
+    return mine, renumbered, stale, found
+
+
+def _style_warnings(out: dict, style: dict, entries: list[dict]) -> dict:
+    warnings = out.setdefault("warnings", [])
+    if style["format"] != "numeric":
+        warnings.insert(0, (
             f"The document's style is {style['format']}"
             + (f" ({style['title']})" if style.get("title") else "") + ": the citation shows its "
             "authors and years until Mendeley Cite's refresh writes it in that style."))
         if style["format"] == "note":
-            out["warnings"].insert(0, "Mendeley Cite does not take footnote styles: it will "
-                                      "refuse to update this document.")
+            warnings.insert(0, "Mendeley Cite does not take footnote styles: it will refuse to "
+                               "update this document.")
+    elif is_edited(entries):
+        warnings.insert(0, "The citation shows its numbers; Mendeley Cite's refresh adds its "
+                           "locators, prefixes and suffixes in the style's form.")
+    if not warnings:
+        out.pop("warnings")
     return out
+
+
+def _insert_citation_impl(index, references, after, before, position, bib_file, renumber,
+                          details):
+    scanned = scan()
+    style, found = scanned["style"], scanned["citations"]
+    items, notes = resolve(references, document_items(found), bib_file)
+    data = new_citation(items, PENDING)
+    entries = data["citationItems"]
+    for d in details:
+        apply_details(entries[locate(entries, d.reference, document_items(found), bib_file)], d)
+    data["citationItems"] = entries = [ordered(e) for e in entries]
+    data["isEdited"] = is_edited(entries)
+    # Numeric: numbers, settled below. Else the authors and years as a stand-in.
+    first = PENDING if style["format"] == "numeric" else author_date_text(entries)
+    data = with_text(data, first)
+    at = cc.place(index, after, before, position)
+    cc.add(at, "rich_text", encode_tag(data), "", first)
+    mine, renumbered, stale, found = settle(data["citationID"], style, renumber)
+    cc.show(mine["start"], mine["end"])
+    older = sum(1 for c in found if c.get("version") != "v3")
+    out = insert_answer(index, mine, items, notes, renumbered, stale, has_bibliography(), older)
+    out["references"] = [reference_view(e) for e in entries]
+    return _style_warnings(out, style, entries)
+
+
+def _set_citation_impl(citation, add, remove, details, bib_file, renumber):
+    import copy
+
+    scanned = scan()
+    style, found = scanned["style"], scanned["citations"]
+    c = next((x for x in found if x["number"] == citation), None)
+    if c is None:
+        raise ValueError(f"There is no citation {citation}: the document has {len(found)}. "
+                         "word_list_citations lists them.")
+    if c.get("version") != "v3" or c["data"] is None:
+        raise ValueError(f"Citation {citation} is a {c['format']}: word_upgrade_citations turns it "
+                         "into Mendeley Cite's own first. Nothing was changed.")
+    data = copy.deepcopy(c["data"])
+    entries = data["citationItems"]
+    removed, added, notes = [], [], []
+    for spec in remove:
+        removed.append(label(entries.pop(find_in(entries, spec))["itemData"]))
+    if add:
+        new, notes = resolve(add, document_items(found), bib_file)
+        for item in new:
+            if any(e["id"] == item["id"] for e in entries):
+                notes.append(f"{label(item)} is already in this citation.")
+                continue
+            entries.append({"id": item["id"], "itemData": item, "isTemporary": False})
+            added.append(label(item))
+    for d in details:
+        apply_details(entries[locate(entries, d.reference, document_items(found), bib_file)], d)
+    if not entries:
+        raise ValueError(f"That leaves citation {citation} with no reference: delete it instead "
+                         "(word_delete_content_control with its tag). Nothing was changed.")
+    data["citationItems"] = entries = [ordered(e) for e in entries]
+    data["isEdited"] = is_edited(entries)
+    numeric = style["format"] == "numeric"
+    text = c["text"] if numeric else author_date_text(entries)
+    cc.update(c["start"], tag=encode_tag(with_text(data, text)), text=None if numeric else text)
+    mine, renumbered, stale, found = settle(data["citationID"], style, renumber)
+    cc.show(mine["start"], mine["end"])
+    out = {"success": True, "nth": mine["number"], "index": mine["index"], "text": mine["text"],
+           "references": [reference_view(e) for e in entries]}
+    for key, value in (("added", added), ("removed", removed), ("notes", notes)):
+        if value:
+            out[key] = value
+    if renumbered:
+        out["renumbered"] = renumbered
+    warnings = []
+    if stale:
+        warnings.append(f"{stale} other citation(s) show numbers Mendeley Cite will change "
+                        "(word_list_citations gives them as `after_refresh`). " + REFRESH)
+    elif added or removed:
+        warnings.append("When the bibliography should change with it: " + REFRESH)
+    if warnings:
+        out["warnings"] = warnings
+    return _style_warnings(out, style, entries)
 
 
 def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
@@ -968,7 +1211,7 @@ def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
 
 
 for _impl in (_list_citations_impl, _find_references_impl, _insert_citation_impl,
-              _upgrade_citations_impl):
+              _set_citation_impl, _upgrade_citations_impl):
     mac_impl(_impl)(_impl)  # one body: the core's helpers choose COM or the bridge
 del _impl
 
@@ -1026,4 +1269,16 @@ def register(mcp) -> None:
         ms-word-mcp's VBA bridge."""
         p = params
         return await call(_insert_citation_impl, p.index, p.references, p.after, p.before,
-                          p.position, p.bib_file, p.renumber, undo="Insert citation")
+                          p.position, p.bib_file, p.renumber, p.details, undo="Insert citation")
+
+    @mcp.tool(name="word_set_citation", annotations=annotations("Change a citation", WRITES))
+    async def word_set_citation(params: SetCitationInput) -> str:
+        """Change a Mendeley Cite citation in place: add references to it, take
+        some out, and give a reference a locator ("[7, p. 5]"), a prefix
+        ("see"), a suffix, or show it without its authors or with only them.
+        The citation keeps its place and id; its numbers follow, and with
+        `renumber` the other citations' too. On the Mac this goes through
+        ms-word-mcp's VBA bridge."""
+        p = params
+        return await call(_set_citation_impl, p.citation, p.add, p.remove, p.details, p.bib_file,
+                          p.renumber, undo="Change citation")

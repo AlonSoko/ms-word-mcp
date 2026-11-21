@@ -10,7 +10,8 @@ the Word add-in of Mendeley Reference Manager.
 |---|---|
 | `word_list_citations` | The document's Mendeley citations in order: each one's paragraph, the text it shows (`[7,8]`), and the references it cites (id, first author and year, title, journal, DOI, PMID). Says whether there is a Mendeley bibliography, and gives `after_refresh` for a citation the add-in would number otherwise, such as a box someone typed into. |
 | `word_find_references` | Searches the references cited in the document, and those of a BibTeX file exported from Mendeley Reference Manager (`bib_file`), by title words, author, year, DOI or PMID. |
-| `word_insert_citation` | Inserts a citation of one or more references, by id, DOI, PMID or BibTeX key, right after or before a text of a paragraph or at its start or end. |
+| `word_insert_citation` | Inserts a citation of one or more references, by id, DOI, PMID or BibTeX key, right after or before a text of a paragraph or at its start or end; with `details`, a reference's locator, prefix, suffix, and author display. |
+| `word_set_citation` | Changes a citation in place: adds references, takes some out, and sets a reference's locator (`[7, p. 5]`), its label (page, chapter, figure...), a prefix (`see`), a suffix, or shows it without its authors or with only them. |
 | `word_upgrade_citations` | Turns citations in Mendeley's older formats into Mendeley Cite's own (v3), as Mendeley Cite would: its v1 and v2 citations, and Mendeley Desktop's fields (every version), exported bookmarks and bibliography. |
 
 How a citation is made:
@@ -45,6 +46,19 @@ Two things to know about a document others have edited:
 - A sentence moved with tracked changes on leaves its citation twice, as a
   deleted and an inserted copy of the same citation; accepting or rejecting
   the change leaves one.
+
+## A citation changed in place
+
+`word_set_citation` keeps the citation's place and id. Its references carry
+`locator`, `label`, `prefix`, `suffix`, `suppress-author` and `author-only`
+as Mendeley Cite writes them, in its order, and `isEdited` is set as it sets
+it (when any of them is there). In a numeric style the citation shows its
+numbers, and the add-in's refresh adds the locator and the rest in the
+style's form: since that text cannot be predicted, such a citation gets no
+`after_refresh`. A change that would leave a citation with no reference is
+refused (delete the citation instead), as is a citation in an older format
+(upgrade it first). With `renumber`, the other citations take their new
+numbers too, from the end of the document back.
 
 ## The document's citation style
 
