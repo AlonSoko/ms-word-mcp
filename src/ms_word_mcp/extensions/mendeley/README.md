@@ -239,6 +239,12 @@ ids are the library's, so the add-in's refresh finds the same references.
 Measured: Mendeley's API sits behind Cloudflare, which refuses Python's default
 client name (error 1010); the tool names itself.
 
+A group's references are copies with ids of their own (not the library's ids
+of the same works) and their group's id (`groupId`). Measured with a private
+group: Mendeley Cite's refresh keeps both and renders as the tool predicts;
+Mendeley Desktop's refresh of footnote citations made from the group keeps
+their ids, asks to import nothing, and leaves notes and bibliography unchanged.
+
 ## Note styles: Mendeley Desktop's footnote citations
 
 Mendeley Cite takes no footnote styles and refuses a document with citations
