@@ -87,28 +87,65 @@ def _token_request(fields: dict) -> dict:
     return tok
 
 
-def sign_in(open_browser=None) -> dict:
-    """The authorization code flow, start to end: (the token)."""
+#: The implicit flow's token comes after "#" in the callback's address, which a
+#: browser never sends to a server: this page sends it on to the listener.
+_FRAGMENT_PAGE = """<!doctype html><meta charset="utf-8"><title>ms-word-mcp</title>
+<p id="m">Finishing the Mendeley sign-in...</p>
+<script>
+var h = window.location.hash.replace(/^#/, "");
+if (h) { window.location.replace("/mendeley/fragment?" + h); }
+else { document.getElementById("m").textContent = "Mendeley gave no token. Try again from the tool."; }
+</script>"""
+
+
+def client_id() -> str:
+    """The app's id, which is all the implicit flow needs (no secret)."""
+    cid = os.environ.get("WORD_MENDELEY_CLIENT_ID")
+    if not cid and os.path.isfile(APP_FILE):
+        with open(APP_FILE, encoding="utf-8") as fh:
+            cid = str(json.load(fh).get("client_id") or "")
+    if not cid:
+        raise NotSignedIn(credentials.__doc__ or "No Mendeley app id.")
+    return cid
+
+
+def sign_in(open_browser=None, implicit: bool | None = None) -> dict:
+    """Sign in, start to end: (the token). With the app's secret, OAuth's
+    authorization code flow (a refresh token keeps it signed in); without it
+    (or `implicit`), the implicit flow: the app's id only, a token for an hour."""
     import webbrowser
 
-    cid, _ = credentials()
+    if implicit is None:
+        try:
+            credentials()
+            implicit = False
+        except NotSignedIn:
+            implicit = True
+    cid = client_id() if implicit else credentials()[0]
     state = secrets.token_urlsafe(24)
     got: dict = {}
 
     class Callback(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
-            if url.path != "/mendeley/callback":
+            if url.path == "/mendeley/callback" and implicit and not url.query:
+                self._page(_FRAGMENT_PAGE)  # the token is in the fragment: the page sends it on
+                return
+            if url.path not in ("/mendeley/callback", "/mendeley/fragment"):
                 self.send_response(404); self.end_headers()
                 return
             q = urllib.parse.parse_qs(url.query)
             got.update({k: v[0] for k, v in q.items()})
-            ok = got.get("state") == state and "code" in got
+            ok = got.get("state") == state and ("access_token" in got if implicit else "code" in got)
+            self._page("<p>Signed in to Mendeley for ms-word-mcp. You can close this tab.</p>" if ok else
+                       "<p>The sign-in did not complete. Try again from the tool.</p>")
+
+        def _page(self, html):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(("<p>Signed in to Mendeley for ms-word-mcp. You can close this tab.</p>" if ok else
-                              "<p>The sign-in did not complete. Try again from the tool.</p>").encode())
+            self.wfile.write(html.encode())
 
         def log_message(self, *a):
             pass
@@ -119,7 +156,8 @@ def sign_in(open_browser=None) -> dict:
         raise ApiError(f"Port {PORT} is taken ({exc}): the sign-in listens there for Mendeley's answer") from exc
     server.timeout = 1
     url = AUTHORIZE + "?" + urllib.parse.urlencode(
-        {"client_id": cid, "redirect_uri": REDIRECT, "response_type": "code", "scope": "all", "state": state})
+        {"client_id": cid, "redirect_uri": REDIRECT, "response_type": "token" if implicit else "code",
+         "scope": "all", "state": state})
     (open_browser or webbrowser.open)(url)
     deadline = time.time() + SIGN_IN_WAIT
     try:
@@ -131,6 +169,13 @@ def sign_in(open_browser=None) -> dict:
         raise ApiError(f"No answer from Mendeley within {SIGN_IN_WAIT // 60} minutes: the sign-in was not approved")
     if got.get("state") != state:
         raise ApiError("Mendeley's answer did not carry this sign-in's state: refused")
+    if implicit:
+        if "access_token" not in got:
+            raise ApiError(f"Mendeley did not approve the sign-in ({got.get('error', 'no token')})")
+        tok = {"access_token": got["access_token"], "token_type": got.get("token_type", "bearer"),
+               "flow": "implicit", "expires_at": time.time() + int(got.get("expires_in", 3600)) - 60}
+        _private_write(TOKEN_FILE, tok)
+        return tok
     if "code" not in got:
         raise ApiError(f"Mendeley did not approve the sign-in ({got.get('error', 'no code')})")
     return _token_request({"grant_type": "authorization_code", "code": got["code"], "redirect_uri": REDIRECT})
@@ -143,7 +188,8 @@ def access_token() -> str:
         tok = json.load(fh)
     if time.time() >= tok.get("expires_at", 0):
         if not tok.get("refresh_token"):
-            raise NotSignedIn("The Mendeley sign-in has expired: word_mendeley_sign_in again.")
+            raise NotSignedIn("The Mendeley sign-in has expired (it lasts an hour without the app's secret): "
+                              "word_mendeley_sign_in again.")
         tok = _token_request({"grant_type": "refresh_token", "refresh_token": tok["refresh_token"],
                               "redirect_uri": REDIRECT})
     return tok["access_token"]

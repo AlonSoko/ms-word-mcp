@@ -223,12 +223,20 @@ references up in the library online with `library: true`, or in a group's
 library with `group` (its name or id, from `word_list_mendeley_groups`), by id,
 DOI, PMID or title.
 
-It needs an app registered at https://dev.mendeley.com/myapps.html with the
-redirect URL `http://localhost:8642/mendeley/callback`; its id and secret go in
-`~/.config/ms-word-mcp/mendeley-app.json` (`{"client_id": ..., "client_secret": ...}`)
-or in `WORD_MENDELEY_CLIENT_ID` and `WORD_MENDELEY_CLIENT_SECRET`. The token is
-kept in `~/.config/ms-word-mcp/mendeley-token.json`, readable by the user only;
-it lasts an hour and is renewed with its refresh token.
+It needs a Mendeley app's id (`WORD_MENDELEY_CLIENT_ID`, or `client_id` in
+`~/.config/ms-word-mcp/mendeley-app.json`); the app is registered once at
+https://dev.mendeley.com/myapps.html with the redirect URL
+`http://localhost:8642/mendeley/callback`, by whoever ships or sets up the tool.
+With the id alone, the sign-in is OAuth 2's implicit flow: no secret, a token
+for an hour, then `word_mendeley_sign_in` again (measured: Mendeley issues it,
+and it reads the library and groups). With the app's secret too
+(`WORD_MENDELEY_CLIENT_SECRET`, or `client_secret` in that file), it is the
+authorization code flow, whose refresh token keeps it signed in. The token is
+kept in `~/.config/ms-word-mcp/mendeley-token.json`, readable by the user only.
+
+Mendeley's Web Importer (its browser extension) signs in otherwise: to
+Elsevier's own server for it (brxt.mendeley.com), which keeps the app's secret
+and calls the API itself; that service is the extension's own, not one to use.
 
 A document becomes a citation's itemData exactly as Mendeley Cite makes it
 (its mapping, read in its code): the same CSL types, name particles split off

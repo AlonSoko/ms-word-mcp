@@ -326,3 +326,39 @@ def test_note_numbers_shorten_a_repeated_reference_as_mendeley_desktop_does():
     cites = [{"citationID": f"C{i}", "citationItems": [{"id": "b", "itemData": {**item, "id": "b"}}]} for i in range(3)]
     texts = R.render(cites, style, notes=[1, 2, 3], abbreviate=False)["texts"]
     assert texts == ["Burnstock, “Purinergic Signalling.”", "Burnstock.", "Burnstock."]
+
+
+def test_the_secret_free_sign_in_takes_the_token_from_the_fragment(monkeypatch, tmp_path):
+    """The implicit flow: Mendeley sends the browser to the callback with the token
+    after "#"; the page served there sends it on to the listener."""
+    import os
+    import threading
+    import urllib.parse
+    import urllib.request
+
+    from ms_word_mcp.extensions.mendeley import webapi as W
+
+    monkeypatch.setattr(W, "TOKEN_FILE", str(tmp_path / "token.json"))
+    monkeypatch.setattr(W, "APP_FILE", str(tmp_path / "none.json"))
+    monkeypatch.setenv("WORD_MENDELEY_CLIENT_ID", "12345")
+    monkeypatch.delenv("WORD_MENDELEY_CLIENT_SECRET", raising=False)
+    monkeypatch.setattr(W, "PORT", 8659)
+    monkeypatch.setattr(W, "REDIRECT", "http://localhost:8659/mendeley/callback")
+    seen = {}
+
+    def browser(url):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        seen.update(q)
+
+        def go():
+            page = urllib.request.urlopen("http://127.0.0.1:8659/mendeley/callback").read().decode()
+            seen["page"] = page
+            frag = urllib.parse.urlencode({"access_token": "tok", "expires_in": "3600", "state": q["state"]})
+            seen["done"] = urllib.request.urlopen(f"http://127.0.0.1:8659/mendeley/fragment?{frag}").read().decode()
+        threading.Thread(target=go).start()
+
+    tok = W.sign_in(open_browser=browser)  # no secret: the implicit flow
+    assert seen["response_type"] == "token" and seen["client_id"] == "12345"
+    assert "location.hash" in seen["page"] and "Signed in" in seen["done"]
+    assert tok["access_token"] == "tok" and tok["flow"] == "implicit" and "refresh_token" not in tok
+    assert oct(os.stat(W.TOKEN_FILE).st_mode & 0o777) == "0o600"
