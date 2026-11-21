@@ -109,3 +109,17 @@ def test_offline_a_desktop_style_is_known_by_its_copy(monkeypatch):
     xml, _ = N.desktop_style("chicago-fullnote-bibliography")
     facts = N.style_facts(xml, "chicago-fullnote-bibliography")
     assert facts["format"] == "note" and "Chicago" in facts["title"]
+
+
+def test_offline_without_desktop_the_cached_copy_serves(monkeypatch, tmp_path):
+    """The offline bundle on a computer without Desktop: the copy cached from the
+    repository's history (desktop-style-<name>.csl) is used, nothing fetched."""
+    from ms_word_mcp.extensions.mendeley import render as R
+
+    monkeypatch.setattr(N, "style_folders", lambda: [])
+    monkeypatch.setenv("WORD_MENDELEY_CACHE", str(tmp_path))
+    (tmp_path / "desktop-style-chicago-fullnote-bibliography.csl").write_text(
+        (STYLES / "chicago-fullnote-bibliography.csl").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(R, "_download", lambda url: (_ for _ in ()).throw(R.Unavailable("no network")))
+    xml, source = N.desktop_style("chicago-fullnote-bibliography")
+    assert N.is_note_style(xml) and "September 2022" in source and "may be older" in source
