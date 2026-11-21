@@ -14,6 +14,7 @@ def run(lc) -> None:
     citation_steps(lc)
     edit_steps(lc)
     lifecycle_steps(lc)
+    online_steps(lc)
     style_steps(lc)
     format_steps(lc)
 
@@ -168,6 +169,31 @@ def lifecycle_steps(lc) -> None:
         lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
                 check=lambda o: o.get("page") == 1)
         lc.step("close the document for deleting and the bibliography", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def online_steps(lc) -> None:
+    """References looked up on PubMed and doi.org (this needs the network)."""
+    other = lc.step("a document for references looked up online", lc.documents._create_document_impl,
+                    None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("a paragraph", lc.text._insert_paragraphs_impl,
+                [{"text": "Heat sends people to psychiatric emergencies.", "style": "Normal"}], None, None)
+        lc.step("a PMID nowhere else, not looked up unless asked", M._insert_citation_impl, 1, ["41192273"],
+                None, None, "end", None, False, [],
+                check=lambda o: "`online`" in o.get("error", ""))
+        lc.step("the same, looked up on PubMed", M._insert_citation_impl, 1, ["41192273"], None, None, "end",
+                None, False, [], True, undo="Insert citation",
+                check=lambda o: o.get("text") == "[1]" and o["references"][0]["pmid"] == "41192273"
+                and o["references"][0]["label"].startswith("Bachellier") and "from PubMed" in o["notes"][0])
+        lc.step("a DOI found on doi.org", M._find_references_impl, "10.1038/sj.bjp.0706429", None, 5, True,
+                check=lambda o: o["count"] == 1 and o["references"][0]["source"] == "doi.org"
+                and o["references"][0]["title"] == "Purinergic signalling")
+        lc.step("close the document for references looked up online", lc.documents._close_document_impl, False)
     finally:
         lc.call_document.reset(token)
 

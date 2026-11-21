@@ -1,0 +1,86 @@
+{
+ "source": "PubMed",
+ "accessed": {
+  "date-parts": [
+   [
+    2026,
+    11,
+    21
+   ]
+  ]
+ },
+ "id": "pmid:41192273",
+ "title": "Effect of ambient temperature and thermal comfort indices on emergency visits for psychotic and mood disorders: a case-crossover study in a French suburban area",
+ "author": [
+  {
+   "family": "Bachellier",
+   "given": "Léonard"
+  },
+  {
+   "family": "Lajnef",
+   "given": "Mohamed"
+  },
+  {
+   "family": "Lemonsu",
+   "given": "Aude"
+  },
+  {
+   "family": "Fifre",
+   "given": "Gregory"
+  },
+  {
+   "family": "Hemery",
+   "given": "François"
+  },
+  {
+   "family": "Rabu",
+   "given": "Corentin"
+  },
+  {
+   "family": "Richard",
+   "given": "Jean-Romain"
+  },
+  {
+   "family": "Leboyer",
+   "given": "Marion"
+  },
+  {
+   "family": "Szöke",
+   "given": "Andrei"
+  },
+  {
+   "family": "Schürhoff",
+   "given": "Franck"
+  },
+  {
+   "family": "Pignon",
+   "given": "Baptiste"
+  }
+ ],
+ "container-title-short": "Psychiatry Res",
+ "container-title": "Psychiatry research",
+ "publisher-place": "Ireland",
+ "ISSN": "0165-1781",
+ "issued": {
+  "date-parts": [
+   [
+    2025,
+    12
+   ]
+  ]
+ },
+ "epub-date": {
+  "date-parts": [
+   [
+    2025,
+    10,
+    24
+   ]
+  ]
+ },
+ "page": "116802",
+ "volume": "354",
+ "PMID": "41192273",
+ "DOI": "10.1016/j.psychres.2025.116802",
+ "type": "article-journal"
+}

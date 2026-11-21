@@ -164,3 +164,48 @@ def test_the_new_inputs():
     assert M.DeleteCitationInput(citation=2).renumber is False
     with pytest.raises(ValidationError):
         M.InsertBibliographyInput(after=-1)
+
+
+DATA = Path(__file__).parent / "data"
+
+
+def test_pubmeds_and_crossrefs_data_as_mendeley_keeps_a_reference():
+    from ms_word_mcp.extensions.mendeley import online
+
+    pubmed = online.to_item(json.loads((DATA / "pubmed_41192273.json").read_text(encoding="utf-8")), "PubMed")
+    assert (pubmed["type"], pubmed["PMID"], pubmed["DOI"], pubmed["container-title"]) == (
+        "article-journal", "41192273", "10.1016/j.psychres.2025.116802", "Psychiatry research")
+    assert pubmed["author"][0] == {"family": "Bachellier", "given": "Léonard", "parse-names": False,
+                                   "dropping-particle": "", "non-dropping-particle": ""}
+    assert "accessed" not in pubmed and "source" not in pubmed
+    crossref = online.to_item(json.loads((DATA / "doi_10.1038_sj.bjp.0706429.json").read_text(encoding="utf-8")),
+                              "doi.org")
+    assert (crossref["type"], crossref["title"], crossref["container-title"], crossref["issued"]) == (
+        "article-journal", "Purinergic signalling", "British Journal of Pharmacology", {"date-parts": [[2006, 1]]})
+    assert set(crossref) <= set(online.KEEP)
+
+
+def test_a_pmid_found_nowhere_else_is_looked_up_only_when_asked(monkeypatch):
+    from ms_word_mcp.extensions.mendeley import online
+
+    asked = []
+
+    def fetch(kind, value):
+        asked.append((kind, value))
+        return online.to_item(json.loads((DATA / "pubmed_41192273.json").read_text(encoding="utf-8")), "PubMed"), "PubMed"
+
+    monkeypatch.setattr(online, "fetch", fetch)
+    monkeypatch.setattr(M, "library_ids", lambda: {})
+    with pytest.raises(ValueError, match="`online` to look a PMID or DOI up"):
+        M.resolve(["41192273"], {}, None)
+    assert asked == []
+    items, notes = M.resolve(["41192273"], {}, None, online=True)
+    assert asked == [("pmid", "41192273")] and items[0]["PMID"] == "41192273" and items[0]["id"]
+    assert "from PubMed" in notes[0]
+
+    def down(kind, value):
+        raise online.Unavailable("api.ncbi.nlm.nih.gov could not be reached (timed out)")
+
+    monkeypatch.setattr(online, "fetch", down)
+    with pytest.raises(ValueError, match="could not be reached"):
+        M.resolve(["41192273"], {}, None, online=True)

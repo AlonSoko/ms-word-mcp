@@ -45,6 +45,7 @@ from ...tools import fields
 from ...tools._common import DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, annotations, call, mac_impl
 from ...tools._word import clean_text
 from . import formats as fmt
+from . import online as web
 
 NAME = "mendeley"
 ADD_IN = "Mendeley Cite (Mendeley Reference Manager's Word add-in)"
@@ -517,14 +518,15 @@ def _kind(spec: str) -> tuple[str, str]:
     return "other", s
 
 
-def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None) -> tuple[list[dict], list[str]]:
+def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
+            online: bool = False) -> tuple[list[dict], list[str]]:
     """The itemData for each reference named: one cited in the document as it is
     there, else one of the BibTeX file with its library id. Notes say where a
     new one's id came from."""
     by_doi = {norm_doi(i["DOI"]): i for i in doc_items.values() if i.get("DOI")}
     by_pmid = {str(i["PMID"]): i for i in doc_items.values() if i.get("PMID")}
     bib = None
-    items, notes, missing = [], [], []
+    items, notes, missing, unreachable = [], [], [], []
     for spec in specs:
         kind, value = _kind(spec)
         found = (doc_items.get(value) or (by_doi.get(value) if kind == "doi" else None)
@@ -555,16 +557,38 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None) 
                 found = item
                 if library_note() and library_note() not in notes:
                     notes.append(library_note())
+        if found is None and online and kind in ("pmid", "doi"):
+            try:
+                item, source = web.fetch(kind, value)
+            except web.Unavailable as exc:
+                unreachable.append(f"{spec} ({exc})")
+            else:
+                lib = library_id(item, library_ids())
+                item["id"] = lib or str(uuid.uuid3(uuid.NAMESPACE_URL, "ms-word-mcp:" + (
+                    item.get("DOI") or f"pmid:{item.get('PMID', value)}")))
+                notes.append(f"{label(item)}: from {source}" + (
+                    f", Mendeley library id {lib}." if lib else
+                    "; not in a Mendeley Reference Manager library on this computer, so Mendeley "
+                    "Cite cites it from the document's own copy of it."))
+                if not lib and library_note() and library_note() not in notes:
+                    notes.append(library_note())
+                found = item
         if found is None:
             missing.append(spec)
         else:
             items.append(found)
     if missing:
-        where = ("the document or the BibTeX file" if bib_file else
-                 "the document (give `bib_file`, exported from Mendeley Reference Manager, for "
-                 "a reference not yet cited)")
-        raise ValueError(f"Not found in {where}: {', '.join(missing)}. word_find_references "
-                         "searches them. Nothing was inserted.")
+        where = "the document" + (" or the BibTeX file" if bib_file else "") + (
+            " or online" if online else "")
+        hint = []
+        if not bib_file:
+            hint.append("give `bib_file`, exported from Mendeley Reference Manager")
+        if not online:
+            hint.append("or `online` to look a PMID or DOI up on PubMed or doi.org")
+        raise ValueError(f"Not found in {where}: {', '.join(missing)}"
+                         + (f" ({'; '.join(unreachable)})" if unreachable else "")
+                         + (f". For a reference not yet cited, {' '.join(hint)}" if hint else "")
+                         + ". word_find_references searches them. Nothing was changed.")
     seen, unique = set(), []
     for it in items:
         if it["id"] not in seen:
@@ -609,6 +633,8 @@ class FindReferencesInput(Input):
         "Full path of a BibTeX file exported from Mendeley Reference Manager, to search "
         "references not yet cited too."))
     limit: int = Field(20, ge=1, le=100)
+    online: bool = Field(False, description=(
+        "A PMID or DOI found nowhere else: look it up on PubMed or doi.org."))
 
 
 class InsertCitationInput(Input):
@@ -633,6 +659,9 @@ class InsertCitationInput(Input):
     details: list[ReferenceDetails] = Field([], max_length=30, description=(
         "For references of the new citation: locator (\"[7, p. 5]\"), label, prefix (\"see\"), "
         "suffix, and showing the authors or not."))
+    online: bool = Field(False, description=(
+        "Look a PMID or DOI found nowhere else up on PubMed or doi.org (only the PMID or DOI "
+        "is sent)."))
 
     @model_validator(mode="after")
     def _one_place(self):
@@ -678,6 +707,8 @@ class SetCitationInput(Input):
         "reference not yet cited in the document."))
     renumber: bool = Field(False, description=(
         "Also give the other citations the numbers Mendeley Cite's refresh will give them."))
+    online: bool = Field(False, description=(
+        "Look an added PMID or DOI found nowhere else up on PubMed or doi.org."))
     own_text: str | None = Field(None, max_length=2000, description=(
         "A text of its own for the citation, which Mendeley Cite keeps instead of the style's "
         "(its 'Edit citation'); \"\" takes it off, and the style's text comes back."))
@@ -1111,8 +1142,21 @@ def _list_citations_impl(start, limit):
     return listing(found["citations"], start, limit, has_bibliography(), found)
 
 
-def _find_references_impl(query, bib_file, limit):
-    return find_answer(citations(), query, bib_file, limit)
+def _find_references_impl(query, bib_file, limit, online=False):
+    out = find_answer(citations(), query, bib_file, limit)
+    kind, value = _kind(query)
+    if online and not out["count"] and kind in ("pmid", "doi"):
+        try:
+            item, source = web.fetch(kind, value)
+        except web.Unavailable as exc:
+            out["online"] = f"Not found online either: {exc}."
+            return out
+        item["id"] = library_id(item, library_ids()) or ""
+        out["references"] = [{**summary(item), "cited": 0, "source": source}]
+        out["count"] = 1
+        out["note"] = (f"From {source}: word_insert_citation takes it by its "
+                       f"{kind.upper()} with `online`.")
+    return out
 
 
 def settle(mine_id: str, style: dict, renumber: bool) -> tuple[dict, int, int, list[dict]]:
@@ -1166,10 +1210,10 @@ def _style_warnings(out: dict, style: dict, entries: list[dict]) -> dict:
 
 
 def _insert_citation_impl(index, references, after, before, position, bib_file, renumber,
-                          details):
+                          details, online=False):
     scanned = scan()
     style, found = scanned["style"], scanned["citations"]
-    items, notes = resolve(references, document_items(found), bib_file)
+    items, notes = resolve(references, document_items(found), bib_file, online)
     data = new_citation(items, PENDING)
     entries = data["citationItems"]
     for d in details:
@@ -1189,7 +1233,7 @@ def _insert_citation_impl(index, references, after, before, position, bib_file, 
     return _style_warnings(out, style, entries)
 
 
-def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_text):
+def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_text, online=False):
     import copy
 
     scanned = scan()
@@ -1207,7 +1251,7 @@ def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_t
     for spec in remove:
         removed.append(label(entries.pop(find_in(entries, spec))["itemData"]))
     if add:
-        new, notes = resolve(add, document_items(found), bib_file)
+        new, notes = resolve(add, document_items(found), bib_file, online)
         for item in new:
             if any(e["id"] == item["id"] for e in entries):
                 notes.append(f"{label(item)} is already in this citation.")
@@ -1393,7 +1437,7 @@ def register(mcp) -> None:
         year, DOI or PMID. Each one found has the id (or BibTeX key) that
         word_insert_citation takes, and how often the document cites it."""
         p = params
-        return await call(_find_references_impl, p.query, p.bib_file, p.limit)
+        return await call(_find_references_impl, p.query, p.bib_file, p.limit, p.online)
 
     @mcp.tool(name="word_upgrade_citations",
               annotations=annotations("Upgrade older citations", WRITES))
@@ -1444,7 +1488,8 @@ def register(mcp) -> None:
         ms-word-mcp's VBA bridge."""
         p = params
         return await call(_insert_citation_impl, p.index, p.references, p.after, p.before,
-                          p.position, p.bib_file, p.renumber, p.details, undo="Insert citation")
+                          p.position, p.bib_file, p.renumber, p.details, p.online,
+                          undo="Insert citation")
 
     @mcp.tool(name="word_set_citation", annotations=annotations("Change a citation", WRITES))
     async def word_set_citation(params: SetCitationInput) -> str:
@@ -1457,4 +1502,4 @@ def register(mcp) -> None:
         ms-word-mcp's VBA bridge."""
         p = params
         return await call(_set_citation_impl, p.citation, p.add, p.remove, p.details, p.bib_file,
-                          p.renumber, p.own_text, undo="Change citation")
+                          p.renumber, p.own_text, p.online, undo="Change citation")
