@@ -188,4 +188,4 @@ def render(cited: list[dict], xml: str, lang: str = "en-US", bibliography: bool 
                             "id": k, "itemData": {**(it.get("itemData") or {}), "id": k}})
         clusters.append({"citationID": f"NOTE-{n}", "citationItems": entries})
     return engine.render(clusters, xml, lang, bibliography=bibliography, output="html",
-                         notes=[f["note"] for f in cited], abbreviate=False)
+                         notes=[f["note"] for f in cited], abbreviate=False, engine=engine.DESKTOP_ENGINE)

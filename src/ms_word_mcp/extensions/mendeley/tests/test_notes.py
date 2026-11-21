@@ -79,3 +79,18 @@ def test_a_property_written_as_desktop_writes_it(tmp_path):
     with zipfile.ZipFile(path) as z:
         assert "docProps/custom.xml" in z.read("_rels/.rels").decode()
         assert "custom-properties+xml" in z.read("[Content_Types].xml").decode()
+
+
+def test_desktop_sorts_its_bibliography_as_its_own_string_comparison_does():
+    """Measured: Desktop lists Burnstock 2017 ("Purinergic Signalling: Therapeutic
+    Developments") before 2006 ("Purinergic signalling"); citeproc's own default
+    comparison, which ignores punctuation, gives the other order."""
+    from ms_word_mcp.extensions.mendeley import render as R
+
+    xml = (STYLES / "chicago-fullnote-bibliography.csl").read_text(encoding="utf-8")
+    a = {"type": "article-journal", "title": "Purinergic signalling", "author": [{"family": "Burnstock", "given": "Geoffrey"}],
+         "issued": {"date-parts": [["2006"]]}}
+    b = {**a, "title": "Purinergic Signalling: Therapeutic Developments", "issued": {"date-parts": [["2017", "11"]]}}
+    cites = [{"citationID": f"C{i}", "citationItems": [{"id": k, "itemData": {**d, "id": k}}]} for i, (k, d) in enumerate((("a", a), ("b", b)))]
+    desk = R.render(cites, xml, notes=[1, 2], abbreviate=False, engine=R.DESKTOP_ENGINE, bibliography=True)["bibliography"]
+    assert "Therapeutic" in desk[0] and "Therapeutic" not in desk[1]

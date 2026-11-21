@@ -27,6 +27,21 @@ from xml.etree import ElementTree as ET
 CITEPROC_VERSION = "1.4.61"
 CITEPROC_URL = f"https://raw.githubusercontent.com/Juris-M/citeproc-js/{CITEPROC_VERSION}/citeproc_commonjs.js"
 CITEPROC_SHA256 = "8e5ac08c1cef1fcb5f2188a66f2076bd6d83ab8f7d7a18c1c6d4a0fb5ede0dca"
+#: The citeproc-js releases the tools render with: Mendeley Cite's (bundled in its
+#: add-in), and Mendeley Desktop 1.19.8's (its citeproc-js/src/mendeley-combined.js
+#: begins with this release's citeproc.js byte for byte: measured).
+ENGINES = {
+    CITEPROC_VERSION: (CITEPROC_URL, CITEPROC_SHA256, True),
+    "1.1.210": ("https://raw.githubusercontent.com/Juris-M/citeproc-js/1.1.210/citeproc.js",
+                "cd792492b24d4fb1c18c1b36404183e9d4728b821e62d888a3497698b2571902", False),
+}
+#: What each environment adds to its citeproc-js. Desktop gives it its own string
+#: comparison (citeprocSys.stringCompare, defined twice in mendeley-combined.js: the
+#: later, s1.localeCompare(s2), wins), which, unlike citeproc's default, does not
+#: ignore punctuation: its sort keys join words with "|", so "Signalling:" sorts
+#: before "signalling|" (measured: Burnstock 2017 before 2006 in its bibliography).
+ENGINE_SETUP = {"1.1.210": "CSL.stringCompare = function (a, b) { return a.localeCompare(b); };"}
+DESKTOP_ENGINE = "1.1.210"
 STYLES = "https://raw.githubusercontent.com/citation-style-language/styles/master/{}.csl"
 LOCALES = "https://raw.githubusercontent.com/citation-style-language/locales/master/locales-{}.xml"
 AGENT = "ms-word-mcp (Mendeley extension)"
@@ -80,15 +95,19 @@ def _cached(name: str, url: str, check=None) -> str:
         return fh.read()
 
 
-def _check_citeproc(data: bytes) -> None:
-    got = hashlib.sha256(data).hexdigest()
-    if got != CITEPROC_SHA256:
-        raise Unavailable(f"citeproc-js {CITEPROC_VERSION} from {CITEPROC_URL} is not the release "
-                          f"expected (SHA-256 {got}, not {CITEPROC_SHA256}); nothing was cached")
+def citeproc_source(version: str = CITEPROC_VERSION) -> str:
+    """A citeproc-js release, fetched once, checked against its SHA-256 and cached."""
+    import hashlib
 
+    url, sha, _ = ENGINES[version]
 
-def citeproc_source() -> str:
-    return _cached(f"citeproc-{CITEPROC_VERSION}.js", CITEPROC_URL, _check_citeproc)
+    def check(data: bytes) -> None:
+        got = hashlib.sha256(data).hexdigest()
+        if got != sha:
+            raise Unavailable(f"citeproc-js {version} from {url} is not the release expected "
+                              f"(SHA-256 {got}, not {sha}); nothing was cached")
+
+    return _cached(f"citeproc-{version}.js", url, check)
 
 
 def style_name(style_id: str) -> str:
@@ -172,21 +191,26 @@ _ENGINE: dict = {}
 RENDER_NOTES: dict = {}
 
 
-def _context():
-    """One V8 with citeproc-js loaded, for the life of the server."""
-    if "ctx" not in _ENGINE:
+def _context(version: str = CITEPROC_VERSION):
+    """One V8 with that citeproc-js loaded, for the life of the server."""
+    if version not in _ENGINE:
         try:
             from py_mini_racer import MiniRacer
         except ImportError as exc:
             raise Unavailable("mini-racer is not installed (pip install mini-racer, or "
                               "ms-word-mcp[mendeley])") from exc
+        commonjs = ENGINES[version][2]
         ctx = MiniRacer()
-        ctx.eval("var module = {exports: {}}; var exports = module.exports;")
-        ctx.eval(citeproc_source())
-        ctx.eval("var CSL = module.exports;")
+        if commonjs:
+            ctx.eval("var module = {exports: {}}; var exports = module.exports;")
+        ctx.eval(citeproc_source(version))
+        if commonjs:
+            ctx.eval("var CSL = module.exports;")
+        if version in ENGINE_SETUP:
+            ctx.eval(ENGINE_SETUP[version])
         ctx.eval(_RUN)
-        _ENGINE["ctx"] = ctx
-    return _ENGINE["ctx"]
+        _ENGINE[version] = ctx
+    return _ENGINE[version]
 
 
 _RUN = """
@@ -215,13 +239,15 @@ function mcpRender(job) {
 
 
 def render(citations: list[dict], style: str, lang: str = "en-US", bibliography: bool = False,
-           output: str = "text", notes: list[int] | None = None, abbreviate: bool = True) -> dict:
+           output: str = "text", notes: list[int] | None = None, abbreviate: bool = True,
+           engine: str = CITEPROC_VERSION) -> dict:
     """Each citation's text, in document order, as Mendeley Cite renders it
     (and the bibliography's entries, asked for). `citations` are Mendeley
     citation data (citationID, citationItems with itemData). `notes`: each
     citation's footnote number, in a note style (Mendeley Desktop passes it, so
     that a repeated reference is shortened); `abbreviate`: journals from
-    Mendeley Cite's list, as Mendeley Cite does (Mendeley Desktop does not)."""
+    Mendeley Cite's list, as Mendeley Cite does (Mendeley Desktop does not);
+    `engine`: the citeproc-js release (ENGINES), Mendeley Cite's unless said."""
     try:
         table = abbreviations() if abbreviate else None
     except Unavailable as exc:
@@ -257,7 +283,7 @@ def render(citations: list[dict], style: str, lang: str = "en-US", bibliography:
     job = {"style": style, "lang": lang, "items": items, "citations": clusters, "locales": locales,
            "bibliography": bibliography, "format": output}
     try:
-        out = json.loads(_context().call("mcpRender", json.dumps(job, ensure_ascii=False)))
+        out = json.loads(_context(engine).call("mcpRender", json.dumps(job, ensure_ascii=False)))
     except Unavailable:
         raise
     except Exception as exc:  # noqa: BLE001 - a JavaScript error inside citeproc-js

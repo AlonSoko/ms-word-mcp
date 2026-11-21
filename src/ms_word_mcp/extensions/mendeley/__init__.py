@@ -1706,8 +1706,10 @@ def settle_desktop(mode) -> dict:
         if (f["result"] == clean_text(text) and old.get("formattedCitation") == html
                 and (data.get("properties") or {}).get("noteIndex") == f["note"]):
             continue
-        new = desktop_notes.code(data["citationItems"], f["note"], html, text,
-                                 old.get("formattedCitation") or html)
+        # previouslyFormattedCitation: the text the field showed before this write, as
+        # Desktop's refresh sets it ("" for one being made: its addCitation, measured)
+        shown_before = "" if f["result"] == desktop_notes.FORMATTING else f["result"]
+        new = desktop_notes.code(data["citationItems"], f["note"], html, text, shown_before)
         writes.append((f, new, text, spans))
     for f, new, text, spans in sorted(writes, key=lambda w: -w[0]["begin"]):
         fields.field_set(2, f["begin"], new, text, spans)
@@ -1804,9 +1806,12 @@ def _insert_desktop_note(mode, index, references, after, before, position, bib_f
     for k in ("bibliography", "in_text", "unreadable"):
         if k in settled:
             out[k] = settled[k]
-    if not any(fmt.desktop_id(r) for r in raws):
-        out["library_note"] = ("None of these references has a Mendeley library id, so Mendeley Desktop "
-                               "keeps them as they are written here, not linked to its library.")
+    unlinked = [label(e["itemData"]) for e, r in zip(entries, raws) if not fmt.desktop_id(r)]
+    if unlinked:  # measured: Desktop's refresh then stops to ask, and formats nothing if cancelled
+        out["library_note"] = (
+            f"Not in the Mendeley library (no library id): {'; '.join(unlinked)}. Mendeley Desktop's own "
+            "refresh asks to import such a reference into the library first (\"Import References?\"), and "
+            "formats nothing if that is cancelled. Cite it from the library (`library: true`) to avoid that.")
     return out
 
 

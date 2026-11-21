@@ -271,5 +271,17 @@ tool's notes, bibliography, italics and field JSON are what Desktop's own
 refresh leaves (Chicago full notes, four notes of two references, a repeat
 with a page, a bibliography); Desktop leaves out the label "page" (CSL's
 default), and lays the bibliography out with a 24 pt hanging indent in single
-spacing. Changing or deleting a footnote citation: delete its note
-(`word_delete_note`) and insert it again, then refresh.
+spacing. Desktop renders with citeproc-js 1.1.210 (its
+`citeproc-js/src/mendeley-combined.js` begins with that release's `citeproc.js`
+byte for byte) and its own string comparison, which, unlike citeproc's
+default, does not ignore punctuation: two works of one author can sort the
+other way round (Burnstock 2017, "Purinergic Signalling: Therapeutic
+Developments", before 2006, "Purinergic signalling"). The tools render Desktop
+documents with the same release and comparison.
+
+Changing or deleting a footnote citation: delete its note (`word_delete_note`),
+refresh, and insert the new one in its place; the notes after it are
+renumbered and shortened again as they now stand (measured against Desktop's
+own refresh: identical). A reference not in the Mendeley library (no library
+id) makes Desktop's refresh ask to import it ("Import References?") and format
+nothing if that is cancelled: the answer names such references.
