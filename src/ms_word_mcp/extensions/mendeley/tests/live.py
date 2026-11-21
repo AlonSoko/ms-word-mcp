@@ -231,6 +231,11 @@ def refresh_steps(lc) -> None:
                 False, [], False, "nature", undo="Insert citation",
                 check=lambda o: o.get("text") == "2,3")
         lc.step("the bibliography's box", M._insert_bibliography_impl, 3, undo="Insert bibliography")
+        lc.step("in Nature's style, journals abbreviated as Mendeley Cite abbreviates them",
+                M._refresh_citations_impl, True, "nature", undo="Refresh citations",
+                check=lambda o: "abbreviations" not in o["bibliography"]
+                and "Br. J. Pharmacol. 147" in cc.controls(M.BIBLIOGRAPHY)[0]["text"]
+                and "The Lancet 398" in cc.controls(M.BIBLIOGRAPHY)[0]["text"])
         out = lc.step("everything refreshed in APA: citations and the bibliography", M._refresh_citations_impl,
                       True, "apa", undo="Refresh citations",
                       check=lambda o: o.get("rewritten") == 2 and o["bibliography"]["entries"] == 3

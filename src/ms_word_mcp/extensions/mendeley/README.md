@@ -84,14 +84,14 @@ number set in a 32 pt margin with a tab after it. On a thesis of 143
 references, and on an APA bibliography, the tool's refresh writes what the
 add-in's wrote, text, italics and tabs, entry for entry.
 
-One thing the tool cannot do as the add-in does: journal abbreviations. At
-its refresh, Mendeley Cite fills a reference's abbreviated journal name
-(`container-title-short`: "Br. J. Pharmacol.") from the library and its
-catalog (measured); the library on this computer keeps no abbreviations. In
-a style that prints them (Nature, Vancouver...), a reference without one is
-written with its full journal name, and `word_refresh_citations` names
-those references (`abbreviations`). Given the same data, the tool renders
-what the add-in renders.
+Journal abbreviations are Mendeley Cite's own: at its refresh it sets each
+reference's `container-title-short` from its list of 37,841 journals
+(static.mendeley.com/mendeley-cite-weblet/assets/abbreviations/sanitised-abbreviated-journals.json),
+looking a journal up by its name in lower case, without accents or signs
+("british journal of pharmacology" → "Br. J. Pharmacol."), and empty when it
+is not there (measured, in its code and in its output). The tool fetches the
+same list on first use, caches it, and renders with it the same way; without
+it (offline, nothing cached), it says so.
 
 ## A citation's own text
 

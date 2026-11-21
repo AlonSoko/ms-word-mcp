@@ -267,11 +267,13 @@ def test_a_bibliography_entry_as_mendeley_cite_writes_it():
     assert [text[a:b] for a, b, _ in spans] == ["British Journal", "147"]
 
 
-def test_references_without_an_abbreviation_are_named_in_a_style_that_prints_one():
-    found = [{"data": {"citationItems": [
-        {"id": "a", "itemData": {"container-title": "British Journal of Pharmacology", "author": [{"family": "Burnstock"}], "issued": {"date-parts": [[2006]]}}},
-        {"id": "b", "itemData": {"container-title": "The Lancet", "container-title-short": "Lancet"}}]}}]
-    short = {"xml": '<style><text variable="container-title" form="short"/></style>'}
-    full = {"xml": '<style><text variable="container-title"/></style>'}
-    assert M.unabbreviated(short, found) == ["Burnstock, 2006"]
-    assert M.unabbreviated(full, found) == []
+def test_journal_names_looked_up_as_mendeley_cite_looks_them_up():
+    from ms_word_mcp.extensions.mendeley import render as R
+
+    assert R.journal_key("British Journal of Pharmacology") == "british journal of pharmacology"
+    assert R.journal_key("Molecular Biology Reports 2021 48:8") == "molecular biology reports 2021 488"
+    assert R.journal_key("Proceedings of the IEEE: Ünïcode & More @ Home") == "proceedings of the ieee unicode and more at home"
+    table = {"british journal of pharmacology": "Br. J. Pharmacol."}
+    assert R.abbreviated({"container-title": "British Journal of Pharmacology"}, table)["container-title-short"] == "Br. J. Pharmacol."
+    assert R.abbreviated({"container-title": "The Lancet", "container-title-short": "Lancet"}, table)["container-title-short"] == ""
+

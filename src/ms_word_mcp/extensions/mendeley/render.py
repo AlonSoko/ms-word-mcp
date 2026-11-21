@@ -154,6 +154,8 @@ def locale_xml(lang: str) -> str | None:
 
 
 _ENGINE: dict = {}
+#: What the last render could not do as Mendeley Cite does, for the tools' answers.
+RENDER_NOTES: dict = {}
 
 
 def _context():
@@ -203,6 +205,16 @@ def render(citations: list[dict], style: str, lang: str = "en-US", bibliography:
     """Each citation's text, in document order, as Mendeley Cite renders it
     (and the bibliography's entries, asked for). `citations` are Mendeley
     citation data (citationID, citationItems with itemData)."""
+    try:
+        table = abbreviations()
+    except Unavailable as exc:
+        table = None
+        RENDER_NOTES["abbreviations"] = (
+            f"Mendeley Cite's list of journal abbreviations could not be had ({exc}): journals are "
+            "written with their full names where a style abbreviates them, until Mendeley Cite's "
+            "refresh.")
+    else:
+        RENDER_NOTES.pop("abbreviations", None)
     items, clusters, seen = {}, [], set()
     for n, data in enumerate(citations):
         cid = data.get("citationID") or f"CITATION-{n}"
@@ -211,7 +223,8 @@ def render(citations: list[dict], style: str, lang: str = "en-US", bibliography:
         seen.add(cid)
         cites = []
         for it in data.get("citationItems", []):
-            items[it["id"]] = {**it.get("itemData", {}), "id": it["id"]}
+            item = {**it.get("itemData", {}), "id": it["id"]}
+            items[it["id"]] = abbreviated(item, table) if table is not None else item
             cites.append({k: it[k] for k in CITE_KEYS if k in it})
         clusters.append({"citationID": cid, "properties": {"noteIndex": 0}, "citationItems": cites})
     locales = {}
@@ -247,3 +260,37 @@ def style_info(style_id: str) -> dict:
         cat = style_info(parent)["format"] if parent else "numeric"
     return {"id": f"https://www.zotero.org/styles/{name}", "title": title, "format": cat,
             "locale": root.get("default-locale") or "en-US"}
+
+
+# -- journal abbreviations, as Mendeley Cite gives them -----------------------------------------
+
+#: Mendeley Cite's own list of journal abbreviations (its code loads this file and
+#: fills container-title-short from it at its refresh: measured).
+ABBREVIATIONS = ("https://static.mendeley.com/mendeley-cite-weblet/assets/abbreviations/"
+                 "sanitised-abbreviated-journals.json")
+_ABBR: dict = {}
+
+
+def journal_key(title: str) -> str:
+    """A journal's name as Mendeley Cite looks it up: lower case, without accents,
+    & as "and", @ as "at", other signs gone, whitespace one space (its `wi()`)."""
+    import unicodedata
+
+    t = unicodedata.normalize("NFKD", (title or "").lower())
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    t = t.replace("&", "and").replace("@", "at")
+    t = re.sub(r"(?!\s)\W", "", t, flags=re.ASCII)
+    return re.sub(r"\s+", " ", t)
+
+
+def abbreviations() -> dict:
+    """The list, fetched once and cached, or Unavailable."""
+    if "list" not in _ABBR:
+        _ABBR["list"] = json.loads(_cached("abbreviated-journals.json", ABBREVIATIONS))
+    return _ABBR["list"]
+
+
+def abbreviated(item: dict, table: dict) -> dict:
+    """The item as Mendeley Cite renders it: its container-title-short is the
+    list's abbreviation of its journal, or empty (the add-in sets it either way)."""
+    return {**item, "container-title-short": table.get(journal_key(item.get("container-title", "")), "")}
