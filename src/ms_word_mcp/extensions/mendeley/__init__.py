@@ -526,12 +526,12 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
             " or online" if online else "")
         hint = []
         if not bib_file:
-            hint.append("give `bib_file`, exported from Mendeley Reference Manager")
+            hint.append("`bib_file` (a BibTeX file exported from Mendeley Reference Manager)")
         if not online:
-            hint.append("or `online` to look a PMID or DOI up on PubMed or doi.org")
+            hint.append("`online` (a PMID or DOI looked up on PubMed or doi.org)")
         raise ValueError(f"Not found in {where}: {', '.join(missing)}"
                          + (f" ({'; '.join(unreachable)})" if unreachable else "")
-                         + (f". For a reference not yet cited, {' '.join(hint)}" if hint else "")
+                         + (f". For a reference not yet cited, give {' or '.join(hint)}" if hint else "")
                          + ". word_find_references searches them. Nothing was changed.")
     seen, unique = set(), []
     for it in items:

@@ -12,6 +12,7 @@ Only on request (the tools' `online`), so nothing goes out unless asked.
 from __future__ import annotations
 
 import json
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,10 +36,23 @@ class Unavailable(LookupError):
     """The service could not be reached or does not know the reference."""
 
 
+def tls_context() -> ssl.SSLContext:
+    """Certificates checked by the operating system (truststore), as a browser
+    checks them. On Windows that matters: Windows fetches a root certificate
+    the first time its own TLS needs it, so Python's own check fails for a
+    site whose root no Windows program has used yet ("self-signed
+    certificate in certificate chain", seen for api.ncbi.nlm.nih.gov)."""
+    try:
+        import truststore
+    except ImportError:
+        return ssl.create_default_context()
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 def _get(url: str, accept: str | None = None) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, **({"Accept": accept} if accept else {})})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310 - fixed https hosts
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=tls_context()) as r:  # noqa: S310 - fixed https hosts
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise Unavailable(f"{urllib.parse.urlsplit(url).netloc} answered {exc.code}") from exc

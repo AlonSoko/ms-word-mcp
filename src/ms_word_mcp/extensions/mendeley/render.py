@@ -54,9 +54,11 @@ def cache_dir() -> str:
 
 
 def _download(url: str) -> bytes:
+    from .online import tls_context
+
     req = urllib.request.Request(url, headers={"User-Agent": AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - fixed https hosts
+        with urllib.request.urlopen(req, timeout=30, context=tls_context()) as r:  # noqa: S310 - fixed https hosts
             return r.read()
     except urllib.error.HTTPError as exc:
         raise Unavailable(f"{url} answered {exc.code}") from exc

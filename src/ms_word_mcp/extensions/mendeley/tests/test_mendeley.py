@@ -175,7 +175,7 @@ def test_a_pmid_found_nowhere_else_is_looked_up_only_when_asked(monkeypatch):
 
     monkeypatch.setattr(online, "fetch", fetch)
     monkeypatch.setattr(M, "library_ids", lambda: {})
-    with pytest.raises(ValueError, match="`online` to look a PMID or DOI up"):
+    with pytest.raises(ValueError, match="or `online` \\(a PMID or DOI looked up"):
         M.resolve(["41192273"], {}, None)
     assert asked == []
     items, notes = M.resolve(["41192273"], {}, None, online=True)
@@ -227,3 +227,18 @@ def test_rendered_html_as_a_citations_text():
     assert M._plain("(M&#38;M, <i>Nature</i>, 2020)") == ("(M&M, Nature, 2020)", True)
     assert M._plain("<sup>1,2</sup>") == ("1,2", True)
 
+
+
+def test_web_requests_are_checked_by_the_operating_system_when_truststore_is_there(monkeypatch):
+    import ssl
+    import sys
+    from types import SimpleNamespace
+
+    from ms_word_mcp.extensions.mendeley import online
+
+    made = []
+    fake = SimpleNamespace(SSLContext=lambda proto: made.append(proto) or "os-checked")
+    monkeypatch.setitem(sys.modules, "truststore", fake)
+    assert online.tls_context() == "os-checked" and made == [ssl.PROTOCOL_TLS_CLIENT]
+    monkeypatch.setitem(sys.modules, "truststore", None)
+    assert isinstance(online.tls_context(), ssl.SSLContext)

@@ -547,6 +547,7 @@ dependencies = [
 [package.optional-dependencies]
 mendeley = [
     { name = "mini-racer" },
+    { name = "truststore" },
 ]
 
 [package.dev-dependencies]
@@ -563,6 +564,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=10.0" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },
+    { name = "truststore", marker = "extra == 'mendeley'", specifier = ">=0.9" },
 ]
 provides-extras = ["mendeley"]
 
