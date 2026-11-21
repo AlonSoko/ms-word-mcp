@@ -53,4 +53,16 @@ def test_one_that_fails_to_register_leaves_the_rest(monkeypatch):
     monkeypatch.setattr(extensions, "STATE", {"enabled": [], "available": [], "unknown": [], "broken": []})
     monkeypatch.setenv(extensions.SETTING, "all")
     state = extensions.load("MCP", {})
-    assert state["enabled"] == ["beta"] and "alpha" in state["broken"] and beta_calls == ["MCP"]
+    assert state["enabled"] == ["beta"] and beta_calls == ["MCP"]
+    assert [b["name"] for b in state["broken"]] == ["alpha"] and "boom" in state["broken"][0]["why"]
+
+
+def test_one_without_what_it_requires_is_not_loaded_and_says_what_to_install(monkeypatch):
+    alpha, calls = fake("alpha")
+    alpha.REQUIRES = {"json": "always there", "no_such_module_xyz": "pip install ms-word-mcp[alpha]"}
+    monkeypatch.setattr(extensions, "available", lambda: {"alpha": alpha})
+    monkeypatch.setattr(extensions, "STATE", {"enabled": [], "available": [], "unknown": [], "broken": []})
+    monkeypatch.setenv(extensions.SETTING, "alpha")
+    state = extensions.load("MCP", {})
+    assert state["enabled"] == [] and calls == []
+    assert state["broken"] == [{"name": "alpha", "why": "it needs what is not installed: pip install ms-word-mcp[alpha]"}]

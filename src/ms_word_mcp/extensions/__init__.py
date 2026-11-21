@@ -14,7 +14,11 @@ An extension's ``__init__.py`` declares:
 - ``ADD_IN``: the Word add-in it works with;
 - ``DESCRIPTION``: what it adds, in a line;
 - ``AREA``: the heading its tools come under in word_describe's catalog;
-- ``register(mcp)``: adds its tools, as a tool module of ``tools`` does.
+- ``register(mcp)``: adds its tools, as a tool module of ``tools`` does;
+
+and may declare ``REQUIRES``: the modules it needs that ms-word-mcp does not,
+each with how to install it (``{"py_mini_racer": "pip install ms-word-mcp[mendeley]"}``).
+One that is turned on without them is not loaded, and says what to install.
 
 ``WORD_EXTENSIONS`` is a comma-separated list of names, or ``all``; left out,
 empty, ``off`` or ``none``, no extension is loaded. A name that is no
@@ -24,6 +28,7 @@ extension is logged and reported by word_get_app_info, and the rest load.
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import logging
 import os
 import pkgutil
@@ -48,15 +53,25 @@ def available() -> dict:
             module = importlib.import_module(f"{__name__}.{info.name}")
         except Exception as exc:  # noqa: BLE001 - one broken extension leaves the rest
             logger.warning("Extension %s could not be imported: %s", info.name, exc)
-            STATE["broken"].append(info.name)
+            _broken(info.name, f"it could not be imported: {exc}")
             continue
         missing = [n for n in REQUIRED if not hasattr(module, n)]
         if missing:
             logger.warning("Extension %s lacks %s; not loaded.", info.name, ", ".join(missing))
-            STATE["broken"].append(info.name)
+            _broken(info.name, f"it does not declare {', '.join(missing)}")
             continue
         found[module.NAME] = module
     return found
+
+
+def _broken(name: str, why: str) -> None:
+    STATE["broken"] = [b for b in STATE["broken"] if b["name"] != name] + [{"name": name, "why": why}]
+
+
+def unmet(module) -> list[str]:
+    """What an extension needs that is not installed: each as its fix."""
+    return [how for mod, how in getattr(module, "REQUIRES", {}).items()
+            if importlib.util.find_spec(mod) is None]
 
 
 def wanted(value: str | None, names: list[str]) -> tuple[list[str], list[str]]:
@@ -81,11 +96,17 @@ def load(mcp, areas: dict) -> dict:
     enabled = []
     for name in chosen:
         module = modules[name]
+        needs = unmet(module)
+        if needs:
+            why = "it needs what is not installed: " + "; ".join(needs)
+            logger.warning("Extension %s is not loaded: %s.", name, why)
+            _broken(name, why)
+            continue
         try:
             module.register(mcp)
         except Exception as exc:  # noqa: BLE001 - the server starts without it
             logger.warning("Extension %s could not register its tools: %s", name, exc)
-            STATE["broken"].append(name)
+            _broken(name, f"it could not register its tools: {exc}")
             continue
         areas[module.__name__.rsplit(".", 1)[-1]] = module.AREA
         enabled.append(name)

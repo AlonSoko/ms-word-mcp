@@ -68,9 +68,14 @@ dict. It builds on the core's helpers rather than reaching into Word again:
 `tools/content_controls.py` for content controls, which work on both
 platforms (on the Mac through the VBA bridge).
 
-A module that lacks one of the names above, or fails to import or register,
-is left out, logged, and reported under `broken`; the server starts without
-it.
+It may also declare `REQUIRES`: the modules it needs that ms-word-mcp does
+not, each with how to install it, as a package extra
+(`{"py_mini_racer": "pip install ms-word-mcp[mendeley]"}`). Turned on
+without them, it is not loaded, and `word_get_app_info` says what to install.
+
+A module that lacks one of the names above, needs what is not installed, or
+fails to import or register, is left out, logged, and reported under
+`broken` with why; the server starts without it.
 
 The core's documentation (README, TOOLS.md) lists the core's tools; an
 extension's tools are listed in its README.
