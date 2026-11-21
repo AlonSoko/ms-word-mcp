@@ -2,10 +2,13 @@
 
 Word's own object model is the core of ms-word-mcp. What an add-in keeps in a
 document in its own format, such as a reference manager's citations, is an
-extension's: a module of this package, loaded only when the
-``WORD_EXTENSIONS`` setting names it.
+extension's: a folder of this package (``extensions/<name>/``), loaded only
+when the ``WORD_EXTENSIONS`` setting names it. The folder holds everything of
+the extension, its tests (``tests/``, which pytest runs with the core's) and
+its live steps (``tests/live.py``, which scripts/live_check.py runs) too, so
+two extensions never share a file (docs/EXTENSIONS.md).
 
-An extension module declares:
+An extension's ``__init__.py`` declares:
 
 - ``NAME``: the name ``WORD_EXTENSIONS`` takes, lower case;
 - ``ADD_IN``: the Word add-in it works with;

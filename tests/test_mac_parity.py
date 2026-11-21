@@ -1,15 +1,25 @@
 """Every Mac half takes the same arguments as the COM implementation it stands in for."""
 
+import importlib
 import inspect
+import pkgutil
+
+from ms_word_mcp import extensions
 
 from ms_word_mcp.tools import (  # noqa: F401
     _common, checks, comments, content_controls, documents, edit, equations, fields, formatting, links, lists, mac, notes, page, references, revisions,
     screen, selection, shapes, tables, text, view)
 
 
+def _extension_modules():
+    """Every extension module, loaded or not: its tools keep the same rule."""
+    return [importlib.import_module(f"{extensions.__name__}.{m.name}")
+            for m in pkgutil.iter_modules(extensions.__path__) if not m.name.startswith("_")]
+
+
 def _com_impls():
     for module in (checks, comments, content_controls, documents, edit, equations, fields, formatting, links, lists, notes, page, references, revisions,
-                   screen, selection, shapes, tables, text, view):
+                   screen, selection, shapes, tables, text, view, *_extension_modules()):
         for name, value in vars(module).items():
             if name.startswith("_") and name.endswith("_impl") and callable(value):
                 yield name, value

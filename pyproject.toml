@@ -50,6 +50,8 @@ ms-word-mcp = "ms_word_mcp.server:main"
 # A package of its own name, not a top-level `src`, so ms-word-mcp and
 # ppt-mcp can be installed in the same environment.
 packages = ["src/ms_word_mcp"]
+# Each extension's tests live beside it (extensions/<name>/tests/), not in the wheel.
+exclude = ["src/ms_word_mcp/extensions/*/tests"]
 
 [tool.hatch.build.targets.sdist]
 # The logo images are for the README, which points at them on GitHub.
@@ -61,5 +63,6 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# The core's tests, and each extension's own (extensions/<name>/tests/).
+testpaths = ["tests", "src/ms_word_mcp/extensions"]
 pythonpath = ["src"]

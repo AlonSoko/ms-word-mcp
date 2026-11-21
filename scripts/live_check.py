@@ -52,6 +52,13 @@ def record(label, ok, out):
     return out
 
 
+def test_folder() -> Path:
+    """.word-test/ in the repository (ignored by git): the live check's files."""
+    folder = Path(__file__).resolve().parent.parent / ".word-test"
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
 def main() -> int:
     # A Windows console or a redirected file may be cp932 or the like, which
     # cannot write the math characters the equation steps answer.
@@ -61,8 +68,7 @@ def main() -> int:
     # Inside the repository (.word-test/, ignored by git), so nothing outside
     # the project is read or written. Word for Mac, being sandboxed, asks once
     # to be allowed into the folder. The pictures of pages go there too.
-    folder = Path(__file__).resolve().parent.parent / ".word-test"
-    folder.mkdir(exist_ok=True)
+    folder = test_folder()
     os.environ.setdefault("WORD_MAC_FILES_DIR", str(folder))
     path = str(folder / f"ms-word-mcp-live-{stamp}.docx")
     backend.word.start()
@@ -305,6 +311,7 @@ def run_steps(path: str) -> None:
     run_direction_steps()
     run_style_direction_steps()
     run_complex_language_steps()
+    run_extension_steps()
     run_chapter_number_steps()
     run_floating_picture_steps(Path(path).parent)
     run_safety_steps(Path(path).parent)
@@ -2787,6 +2794,24 @@ def _refused(make) -> bool:
     except Exception as exc:  # noqa: BLE001 - the input's own refusal
         return "word_set_language" in str(exc)
     return False
+
+
+def run_extension_steps() -> None:
+    """Each extension's own live steps: extensions/<name>/tests/live.py, whose
+    run(lc) gets this module for step(), call_document and the tool modules."""
+    import importlib
+
+    from ms_word_mcp import extensions
+
+    for name, module in sorted(extensions.available().items()):
+        try:
+            live = importlib.import_module(f"{module.__name__}.tests.live")
+        except ModuleNotFoundError as exc:
+            if exc.name not in (f"{module.__name__}.tests", f"{module.__name__}.tests.live"):
+                raise  # something live.py imports is missing: say so
+            continue  # an extension without live steps
+        print(f"--- extension: {name}")
+        live.run(sys.modules[__name__])
 
 
 def run_table_steps() -> None:

@@ -40,7 +40,7 @@ their own, after the core's, and work the same way: through `word_run` and
 
 ## Writing one
 
-An extension is a module in `src/ms_word_mcp/extensions/` that declares:
+An extension's `__init__.py` declares:
 
 | Name | What |
 |---|---|
@@ -49,6 +49,18 @@ An extension is a module in `src/ms_word_mcp/extensions/` that declares:
 | `DESCRIPTION` | what it adds, in a line |
 | `AREA` | the heading of its tools in word_describe's catalog |
 | `register(mcp)` | adds its tools, as a module of `tools/` does |
+
+An extension is a folder of its own, so that two extensions never share a
+file:
+
+| Path | What |
+|---|---|
+| `extensions/<name>/__init__.py` | the extension |
+| `extensions/<name>/README.md` | its tools and how they work |
+| `extensions/<name>/tests/` | its unit tests (`test_*.py`): `pytest` runs them with the core's |
+| `extensions/<name>/tests/live.py` | `run(lc)`: its live steps, which `scripts/live_check.py` runs for every extension, with itself as `lc` (`lc.step`, `lc.call_document`, the tool modules) |
+
+The wheel leaves each extension's `tests/` out.
 
 Its tools follow the core's rules: each has a Windows body and a Mac body
 (`@mac_impl`), takes its arguments as one pydantic `Input`, and answers a
@@ -61,7 +73,7 @@ is left out, logged, and reported under `broken`; the server starts without
 it.
 
 The core's documentation (README, TOOLS.md) lists the core's tools; an
-extension's tools are listed here, under its name.
+extension's tools are listed in its README.
 
 ## The extensions
 
