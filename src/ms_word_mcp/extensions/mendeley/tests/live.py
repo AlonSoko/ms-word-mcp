@@ -20,6 +20,7 @@ def run(lc) -> None:
     lifecycle_steps(lc)
     online_steps(lc)
     library_steps(lc)
+    desktop_note_steps(lc)
     refresh_steps(lc)
     protect_steps(lc)
     style_change_steps(lc)
@@ -505,3 +506,81 @@ def library_steps(lc):
                 check=lambda o: "No Mendeley group" in o.get("error", ""))
     finally:
         lc.call_document.reset(token)
+
+
+def desktop_note_steps(lc) -> None:
+    """A note style (Chicago notes): Mendeley Desktop's citations in footnotes,
+    rendered with Desktop's own copy of the style (test data), the references
+    from the BibTeX file, so that nothing is fetched."""
+    import os
+    import re
+    import zipfile
+
+    bib = str(F.BIB)
+    path = str(lc.test_folder() / "mendeley-desktop-notes.docx")
+    if os.path.exists(path):
+        os.remove(path)
+    was = os.environ.get("WORD_MENDELEY_DESKTOP_STYLES")
+    os.environ["WORD_MENDELEY_DESKTOP_STYLES"] = str(F.DATA / "desktop-styles")
+    other = lc.step("a saved document for footnote citations", lc.documents._create_document_impl, None, path)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    notes_of = lambda o: [(c["note"], c["text"]) for c in o.get("note_citations", [])]  # noqa: E731
+    try:
+        lc.step("four paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": t, "style": "Normal"} for t in ("Heat kills.", "Policy helps.", "Heat again.", "Sources")],
+                None, None)
+        lc.step("a note style makes it a Mendeley Desktop document", M._set_citation_style_impl,
+                "chicago-fullnote-bibliography", None, True,
+                check=lambda o: o.get("format") == "note" and "Mendeley Desktop" in o.get("desktop", ""))
+        lc.step("a citation in a footnote, in full", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end",
+                bib, False, [], undo="Insert citation",
+                check=lambda o: o.get("note") == 1 and "Desktop's own copy" in o.get("style_from", "")
+                and o["text"].startswith("Kristie L. Ebi") and "Lancet" in o["text"])
+        lc.step("another reference in the next", M._insert_citation_impl, 2, ["Mucke2020"], None, None, "end",
+                bib, False, [], undo="Insert citation", check=lambda o: o.get("note") == 2)
+        lc.step("the first again, shortened, with a page", M._insert_citation_impl, 3, ["Ebi2021"], None, None,
+                "end", bib, False, [M.ReferenceDetails(reference="Ebi2021", locator="700")], undo="Insert citation",
+                check=lambda o: o.get("note") == 3 and o["text"].startswith("Ebi et al.") and o["text"].endswith("700."))
+        lc.step("one before them all renumbers them", M._insert_citation_impl, 1, ["Burnstock2006"], None, None,
+                "start", bib, False, [], undo="Insert citation",
+                check=lambda o: o.get("note") == 1 and o.get("renumbered") == 3)
+        listed = lc.step("listed by note", M._list_citations_impl, 1, 50,
+                         check=lambda o: [n for n, _ in notes_of(o)] == [1, 2, 3, 4]
+                         and notes_of(o)[1][1].startswith("Kristie L. Ebi")  # still the first, so in full
+                         and notes_of(o)[3][1].startswith("Ebi et al."))
+        lc.step("a Desktop bibliography, as Desktop makes it", M._insert_bibliography_impl, 4,
+                check=lambda o: o.get("entries") == 3)
+        lc.step("a second is refused", M._insert_bibliography_impl, 4,
+                check=lambda o: "already" in o.get("error", ""))
+        lc.step("refreshed: nothing to change", M._refresh_citations_impl, True,
+                check=lambda o: o.get("rewritten") == 0 and o.get("bibliography", {}).get("entries") == 3)
+        codes = [f["code"] for f in lc.fields.field_list("CSL_BIBLIOGRAPHY")]
+        lc.record("the bibliography's code is Desktop's, beginning with ADDIN", codes == [M.DESKTOP_BIBLIOGRAPHY], codes)
+        lc.step("save", lc.documents._save_document_impl)
+        with zipfile.ZipFile(path) as z:
+            notes_xml = z.read("word/footnotes.xml").decode("utf-8")
+            body = z.read("word/document.xml").decode("utf-8")
+            custom = fmt_saved(path)
+        italic = ["".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", r)) for r in re.findall(r"<w:r[ >].*?</w:r>", notes_xml, re.S)
+                  if "<w:i/>" in r and "<w:t" in r]
+        lc.record("journals in italics in the notes", any("Lancet" in t for t in italic), italic)
+        lc.record("the bibliography laid out as Desktop lays it (hanging 24 pt, single spacing)",
+                  body.count('<w:ind w:left="480" w:hanging="480"/>') >= 3 and 'w:line="240"' in body, None)
+        lc.record("the file names the style and the document as Desktop's",
+                  custom.get("Mendeley Citation Style_1", "").endswith("chicago-fullnote-bibliography")
+                  and custom.get("Mendeley Document_1") == "True", custom)
+        lc.step("close the document for footnote citations", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+        if was is None:
+            os.environ.pop("WORD_MENDELEY_DESKTOP_STYLES", None)
+        else:
+            os.environ["WORD_MENDELEY_DESKTOP_STYLES"] = was
+
+
+def fmt_saved(path: str) -> dict:
+    from ms_word_mcp.extensions.mendeley import formats as fmt
+
+    return fmt.saved_settings(path)["custom"]

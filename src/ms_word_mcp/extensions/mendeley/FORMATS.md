@@ -66,7 +66,16 @@ Some documents also carry `citationID`.
 
 The bibliography is a field `ADDIN Mendeley Bibliography CSL_BIBLIOGRAPHY`
 (on Word 2011 for Mac, ` PRINTDATE Mendeley Bibliography ... CSL_BIBLIOGRAPHY`).
-In a footnote style, the citation fields are inside footnotes.
+In a footnote style, the citation fields are inside footnotes: Desktop's
+refresh moves each citation of the text into a footnote of its own
+(`ConvertIntextToFootnote`), and passes each its footnote's number
+(`getFootnoteNumber`: the note's index plus the notes' starting number, less
+one), which the JSON keeps as `properties.noteIndex`. The plugin works only on a
+document whose custom property `Mendeley Document_1` is `True`, and refuses
+(as "wrongly placed in index area") any field whose code does not begin with
+`ADDIN` at its first character. It renders with its own copy of the style
+(`citationStyles-1.0`), stamped `<updated>` with the date of the CSL
+repository commit it came from.
 
 Custom document properties, each value split into 255-character parts named
 `<name>_1`, `<name>_2`, ...: `Mendeley Citation Style` (the CSL style URL),

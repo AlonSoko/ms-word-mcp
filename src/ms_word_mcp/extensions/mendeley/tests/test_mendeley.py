@@ -321,7 +321,7 @@ def test_note_numbers_shorten_a_repeated_reference_as_mendeley_desktop_does():
     from ms_word_mcp.extensions.mendeley import render as R
     from ms_word_mcp.extensions.mendeley.tests import fixture as F
 
-    style = (F.DATA / "chicago-note-bibliography-desktop.csl").read_text(encoding="utf-8")
+    style = (F.DATA / "desktop-styles" / "chicago-note-bibliography.csl").read_text(encoding="utf-8")
     item = F.items()["Burnstock2006"]
     cites = [{"citationID": f"C{i}", "citationItems": [{"id": "b", "itemData": {**item, "id": "b"}}]} for i in range(3)]
     texts = R.render(cites, style, notes=[1, 2, 3], abbreviate=False)["texts"]

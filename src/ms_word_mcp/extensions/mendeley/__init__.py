@@ -47,6 +47,7 @@ from ...tools._word import clean_text
 from . import formats as fmt
 from . import online as web
 from . import markup
+from . import notes as desktop_notes
 from . import render as engine
 from . import webapi
 
@@ -1177,13 +1178,44 @@ def has_bibliography() -> bool:
     return bool(cc.controls(BIBLIOGRAPHY))
 
 
+def note_citations(found: dict) -> list[dict]:
+    """The Mendeley Desktop citations in footnotes, by note: their text and references."""
+    out = []
+    for f in desktop_notes.citation_fields(found["notes"]):
+        entry = {"note": f["note"], "text": f["text"]}
+        if f["data"]:
+            entry["references"] = [label(it.get("itemData") or {}) for it in f["data"]["citationItems"]]
+        else:
+            entry["problem"] = f["problem"]
+        out.append(entry)
+    return out
+
+
 def _list_citations_impl(start, limit, style=None, style_file=None):
     found = scan()
+    mode = None
+    try:
+        mode = desktop_note_style(found, style, style_file)
+    except ValueError as exc:
+        mode_why = str(exc)
+    else:
+        mode_why = None
+    if mode is not None or (found["notes"] and not found["citations"]):
+        out = {"success": True, "note_citations": note_citations(found), "count": len(found["notes"]),
+               "desktop": DESKTOP_NOTE}
+        if mode is not None:
+            out["style"] = {"id": mode[2], "from": mode[1], "format": "note"}
+        if mode_why:
+            out["style_note"] = mode_why
+        return out
     try:  # reading the citations needs no rendering: what cannot be predicted is said to be
         eng, why = engine_style(found["style"], style, style_file), None
     except ValueError as exc:
         eng, why = None, f"after_refresh is not predicted: {exc}"
-    return listing(found["citations"], start, limit, has_bibliography(), found, eng, why)
+    out = listing(found["citations"], start, limit, has_bibliography(), found, eng, why)
+    if found["notes"]:
+        out["note_citations"] = note_citations(found)
+    return out
 
 
 def _find_references_impl(query, bib_file, limit, online=False, library=False, group=None):
@@ -1312,6 +1344,17 @@ def _indent(start: int, end: int, left: float, first: float) -> None:
     pf.FirstLineIndent = first
 
 
+def _single_spacing(start: int, end: int) -> None:
+    """The paragraphs from start to end in single line spacing."""
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        from appscript import k
+
+        doc.create_range(start=start, end_=end).paragraph_format.line_spacing_rule.set(k.line_space_single)
+        return
+    doc.Range(start, end).ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
+
+
 def rendered(found: list[dict], eng: dict) -> dict[int, tuple[str, bool]]:
     """Each Mendeley Cite citation's text as the add-in will render it, by its
     place in `found` (older formats without data and placeholders aside)."""
@@ -1388,6 +1431,10 @@ def _notes_for(out: dict, style: dict, eng: dict, formatted: bool) -> dict:
 def _insert_citation_impl(index, references, after, before, position, bib_file, renumber,
                           details, online=False, style=None, style_file=None, library=False, group=None):
     scanned = scan()
+    mode = desktop_note_style(scanned, style, style_file)
+    if mode is not None:
+        return _insert_desktop_note(mode, index, references, after, before, position, bib_file, details,
+                                    online, library, group)
     doc_style, found = scanned["style"], scanned["citations"]
     eng = engine_style(doc_style, style, style_file)
     items, notes = resolve(references, document_items(found), bib_file, online, library, group)
@@ -1528,6 +1575,9 @@ def _core(impl):
 def _insert_bibliography_impl(after):
     from ...tools import text as core_text
 
+    mode = desktop_note_style(scan())
+    if mode is not None:
+        return _insert_desktop_bibliography(mode, after)
     there = cc.controls(BIBLIOGRAPHY)
     if there:
         raise ValueError(f"The document has a Mendeley bibliography already, in paragraph "
@@ -1585,8 +1635,192 @@ def _layout_bibliography(start: int, end: int, entries: list, meta: dict) -> Non
         at += _u16(entry_text) + 1
 
 
+# -- Mendeley Desktop documents in a note style -------------------------------------------------
+
+def desktop_note_style(scanned: dict, style: str | None = None, style_file: str | None = None):
+    """(style XML, where it came from, its id, its language) when the document's
+    citations are Mendeley Desktop's in a note style (Mendeley Cite takes none:
+    measured); None for any other document."""
+    if any(c.get("source") == "control" for c in scanned["citations"]):
+        return None
+    if style_file:
+        try:
+            xml = engine.style_xml(style_file=style_file)
+        except engine.Unavailable as exc:
+            raise ValueError(f"{exc}. Nothing was changed.") from exc
+        if not desktop_notes.is_note_style(xml):
+            return None
+        return xml, f"the file {style_file}", None, _style_lang(xml)
+    sid = None
+    if style:
+        sid = style if "/" in style else "http://www.zotero.org/styles/" + style
+    else:  # scan() reads the file only for a document with citations: a new one is read here
+        settings = scanned.get("settings") or _settings()[0]
+        if settings:
+            sid = fmt.joined(settings["custom"], desktop_notes.STYLE_PROPERTY)
+    if not sid:
+        if scanned.get("notes"):
+            raise ValueError(
+                f"{len(scanned['notes'])} Mendeley Desktop citation(s) are in footnotes, but the document "
+                f"names no style (its custom property \"{desktop_notes.STYLE_PROPERTY}_1\""
+                + ("" if scanned.get("settings") else ", read from the saved file: save it first")
+                + "): give `style`. Nothing was changed.")
+        return None
+    try:  # the repository says cheaply whether it is a note style; Desktop's copy is had only then
+        if engine.style_info(sid)["format"] != "note":
+            return None
+        xml, source = desktop_notes.desktop_style(sid)
+    except engine.Unavailable as exc:
+        raise ValueError(f"The style '{sid}' cannot be had: {exc}. Nothing was changed.") from exc
+    return xml, source, sid, _style_lang(xml)
+
+
+def _style_lang(xml: str) -> str:
+    import xml.etree.ElementTree as ET
+
+    return ET.fromstring(xml).get("default-locale") or "en-US"
+
+
+def settle_desktop(mode) -> dict:
+    """Every Desktop citation in a footnote rendered with its note's number, those
+    whose text or data changed written again (from the end back, as each write
+    moves what follows), and the Desktop bibliography, if any."""
+    xml, source, sid, lang = mode
+    listed = fields.field_list("CSL_")
+    cited = desktop_notes.citation_fields(listed)
+    in_notes = [f for f in cited if f["story"] == 2 and f["data"]]
+    in_text = [f for f in cited if f["story"] != 2]
+    unreadable = [f for f in cited if f["story"] == 2 and not f["data"]]
+    bibs = desktop_notes.bibliography_fields(listed)
+    try:
+        out = desktop_notes.render(in_notes, xml, lang, bibliography=bool(bibs)) if in_notes else \
+            {"texts": [], "bibliography": None}
+    except engine.Unavailable as exc:
+        raise ValueError(f"The citations cannot be rendered: {exc}") from exc
+    writes, shown = [], []
+    for f, html in zip(in_notes, out["texts"]):
+        text, spans = desktop_notes.spans(html)
+        data = f["data"]
+        old = data.get("mendeley") or {}
+        shown.append({"note": f["note"], "text": text})
+        if (f["result"] == clean_text(text) and old.get("formattedCitation") == html
+                and (data.get("properties") or {}).get("noteIndex") == f["note"]):
+            continue
+        new = desktop_notes.code(data["citationItems"], f["note"], html, text,
+                                 old.get("formattedCitation") or html)
+        writes.append((f, new, text, spans))
+    for f, new, text, spans in sorted(writes, key=lambda w: -w[0]["begin"]):
+        fields.field_set(2, f["begin"], new, text, spans)
+    answer = {"citations": shown, "rewritten": len(writes), "style_from": source}
+    if bibs and out.get("bibliography") is not None:
+        entries = [markup.entry(b) for b in out["bibliography"]]
+        text, spans, at = "", [], 0
+        for t, sp in entries:
+            u = lambda x, base=t: _u16(base[:x])  # noqa: E731
+            spans += [(at + u(a), at + u(b), "".join(desktop_notes.FLAG_LETTERS[f] for f in sorted(fl)))
+                      for a, b, fl in sp]
+            text += t + "\r"
+            at += _u16(t) + 1
+        meta = out.get("bibliography_meta") or {}
+        for b in sorted(bibs, key=lambda b: -b["begin"]):  # its code as Desktop has it (see DESKTOP_BIBLIOGRAPHY)
+            done = fields.field_set(1, b["begin"], None if b["code"].startswith("ADDIN") else b["code"].strip(),
+                                    text, spans)
+            # as Desktop lays it out (measured, Chicago: left 480 twips, hanging 480; single spacing)
+            if meta.get("hangingindent"):
+                _indent(done["start"], done["end"], HANGING, -HANGING)
+            _single_spacing(done["start"], done["end"])
+        answer["bibliography"] = {"entries": len(entries)}
+    if in_text:
+        answer["in_text"] = (f"{len(in_text)} Desktop citation(s) are in the text, not in footnotes: Mendeley "
+                             "Desktop's refresh moves each into a footnote of its own (measured); these tools "
+                             "leave them where they are.")
+    if unreadable:
+        answer["unreadable"] = [f["note"] for f in unreadable]
+    return answer
+
+
+def desktop_doc_items(listed: list[dict]) -> dict[str, dict]:
+    """The references the Desktop citations hold, by their library UUID (else key)."""
+    out: dict[str, dict] = {}
+    for f in desktop_notes.citation_fields(listed):
+        for it in (f["data"] or {}).get("citationItems", []):
+            k = fmt.desktop_id(it) or desktop_notes.key_of(it)
+            out.setdefault(k, {**(it.get("itemData") or {}), "id": k})
+    return out
+
+
+DESKTOP_NOTE = ("A Mendeley Desktop document in a note style: its citations are fields in footnotes, "
+                "as Mendeley Desktop makes them (Mendeley Cite takes no footnote styles). Desktop's "
+                "own refresh (References > Refresh) gives the same.")
+
+
+#: Desktop's bibliography field, its code as Desktop leaves it (measured).
+DESKTOP_BIBLIOGRAPHY = "ADDIN Mendeley Bibliography CSL_BIBLIOGRAPHY "
+
+
+def _insert_desktop_bibliography(mode, after) -> dict:
+    """A Desktop bibliography: a field made as Desktop makes it, a QUOTE field
+    whose code is then replaced (its plugin refuses a field whose code does not
+    begin with ADDIN: "Citation/Bibliography is wrongly placed in index area",
+    measured), then filled."""
+    from ...tools import text as core_text
+
+    there = desktop_notes.bibliography_fields(fields.field_list("CSL_"))
+    if there:
+        raise ValueError(f"The document has a Mendeley Desktop bibliography already, in paragraph "
+                         f"{there[0]['index']}. Nothing was inserted.")
+    _core(core_text._insert_paragraphs_impl)([{"text": "", "style": "Normal"}], after, None)
+    index = after + 1
+    _core(fields._insert_field_impl)(index, 'QUOTE "{Bibliography}"', "end", None)
+    made = next((f for f in fields.field_list("{Bibliography}") if f["story"] == 1 and f["index"] == index), None)
+    if made is None:
+        raise ValueError(f"The bibliography's field could not be found again in paragraph {index}.")
+    fields.field_set(1, made["begin"], DESKTOP_BIBLIOGRAPHY, "{Bibliography}")
+    settled = settle_desktop(mode)
+    return {"success": True, "index": index, "entries": (settled.get("bibliography") or {}).get("entries", 0),
+            "style_from": settled["style_from"], "desktop": DESKTOP_NOTE}
+
+
+def _insert_desktop_note(mode, index, references, after, before, position, bib_file, details, online,
+                         library, group) -> dict:
+    listed = fields.field_list("CSL_")
+    doc_items = desktop_doc_items(listed)
+    items, notes_ = resolve(references, doc_items, bib_file, online, library, group)
+    notes_ = [n.replace("Mendeley Cite cites it", "Mendeley Desktop cites it") for n in notes_]
+    entries = [{"id": it["id"], "itemData": it} for it in items]
+    for d in details:
+        apply_details(entries[locate(entries, d.reference, doc_items, bib_file)], d)
+    raws = [desktop_notes.raw_item(e["itemData"], n, {k: e.get(k) for k in fmt._EXTRAS})
+            for n, e in enumerate(entries, 1)]
+    at = cc.place(index, after, before, position)
+    made = fields.note_field_add(at, desktop_notes.code(raws, 0, "", desktop_notes.FORMATTING, ""),
+                                 desktop_notes.FORMATTING)
+    settled = settle_desktop(mode)
+    mine = next((c for c in settled["citations"] if c["note"] == made["note"]), None)
+    out = {"success": True, "index": index, "note": made["note"], "text": mine["text"] if mine else None,
+           "references": [label(e["itemData"]) for e in entries], "notes": notes_,
+           "renumbered": max(0, settled["rewritten"] - 1), "style_from": settled["style_from"],
+           "desktop": DESKTOP_NOTE}
+    for k in ("bibliography", "in_text", "unreadable"):
+        if k in settled:
+            out[k] = settled[k]
+    if not any(fmt.desktop_id(r) for r in raws):
+        out["library_note"] = ("None of these references has a Mendeley library id, so Mendeley Desktop "
+                               "keeps them as they are written here, not linked to its library.")
+    return out
+
+
 def _refresh_citations_impl(bibliography, style=None, style_file=None):
     scanned = scan()
+    mode = desktop_note_style(scanned, style, style_file)
+    if mode is not None:
+        settled = settle_desktop(mode)
+        out = {"success": True, "citations": len(settled["citations"]), "rewritten": settled["rewritten"],
+               "style_from": settled["style_from"], "desktop": DESKTOP_NOTE}
+        for k in ("bibliography", "in_text", "unreadable"):
+            if k in settled:
+                out[k] = settled[k]
+        return out
     eng = engine_style(scanned["style"], style, style_file)
     _, rewritten, _, found, _ = settle(None, eng, True)
     out = {"success": True, "citations": len([c for c in found if c.get("source") == "control" and c["data"]]),
@@ -1654,8 +1888,7 @@ def _set_citation_style_impl(style, locale, save):
     except engine.Unavailable as exc:
         raise ValueError(f"The style '{style}' cannot be had: {exc}. Nothing was changed.") from exc
     if info["format"] == "note":
-        raise ValueError(f"{info['title']} is a footnote style, which Mendeley Cite does not take. "
-                         "Nothing was changed.")
+        return _set_desktop_note_style(path, style_id, info)
     lang = locale or info["locale"]
     scanned = scan()
     eng = engine_style({"locale": lang}, info["id"], None)
@@ -1680,6 +1913,40 @@ def _set_citation_style_impl(style, locale, save):
         out["was"] = scanned["style"]["title"]
     out["note"] = ("The document was saved, closed and opened again to write Mendeley Cite's "
                    "settings, so Undo starts afresh.")
+    return out
+
+
+def _set_desktop_note_style(path: str, style_id: str, info: dict) -> dict:
+    """A note style: Mendeley Cite takes none, so the document becomes a Mendeley
+    Desktop one, its style in Desktop's custom property, as Desktop writes it."""
+    from ...tools import documents as core_docs
+
+    scanned = scan()
+    if any(c.get("source") == "control" for c in scanned["citations"]):
+        raise ValueError(f"{info['title']} is a footnote style, which Mendeley Cite does not take, and this "
+                         "document's citations are Mendeley Cite's. Nothing was changed.")
+    desktop_id = "http://www.zotero.org/styles/" + engine.style_name(style_id)  # as Desktop names styles
+    _core(core_docs._save_document_impl)()
+    _core(core_docs._close_document_impl)(False)
+    try:
+        fmt.set_custom_property(path, desktop_notes.STYLE_PROPERTY, desktop_id)
+        # Desktop's plugin works only on a document whose "Mendeley Document" is
+        # "True" (its isMendeleyDocument): else it does not reach Desktop at all, and
+        # says "Please make sure you are properly signed in to Mendeley Desktop" (measured)
+        fmt.set_custom_property(path, desktop_notes.DOCUMENT_PROPERTY, "True")
+    finally:
+        _core(core_docs._open_document_impl)(path, False, True)
+    out = {"success": True, "style": info["title"], "id": desktop_id, "format": "note", "reopened": path,
+           "desktop": DESKTOP_NOTE,
+           "note": ("The document was saved, closed and opened again to write the style into its file, "
+                    "so Undo starts afresh.")}
+    mode = desktop_note_style(scan())
+    if mode is not None:
+        settled = settle_desktop(mode)
+        out.update(rewritten=settled["rewritten"], style_from=settled["style_from"])
+        for k in ("bibliography", "in_text"):
+            if k in settled:
+                out[k] = settled[k]
     return out
 
 

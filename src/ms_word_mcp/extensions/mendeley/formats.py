@@ -476,3 +476,70 @@ def style_settings(style_id: str, title: str, fmt_: str, locale: str) -> dict[st
     value = json.dumps({"id": style_id, "title": title, "format": fmt_, "defaultLocale": locale,
                         "isLocaleCodeValid": True}, ensure_ascii=False, separators=(",", ":"))
     return {"MENDELEY_CITATIONS_STYLE": value, "MENDELEY_CITATIONS_LOCALE_CODE": json.dumps(locale)}
+
+
+# -- custom document properties, as Mendeley Desktop writes them ---------------------------------
+
+_VT_NS = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
+_CUSTOM_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties"
+_CUSTOM_TYPE = "application/vnd.openxmlformats-officedocument.custom-properties+xml"
+_FMTID = "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"
+#: Desktop's MAX_PROPERTY_LENGTH: a longer value is split in parts name_1, name_2...
+PROPERTY_PART = 255
+
+
+def set_custom_property(path: str, name: str, value: str) -> None:
+    """Write a property as Mendeley Desktop's subSetProperty() does (name_1,
+    name_2... of 255 characters each, the parts after them removed) into a
+    saved .docx, adding the custom properties' part when the file has none."""
+    import os
+    import shutil
+    import tempfile
+    from xml.sax.saxutils import escape, quoteattr
+
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        parts = {n: z.read(n) for n in names}
+    wanted = {f"{name}_{i + 1}": value[i * PROPERTY_PART:(i + 1) * PROPERTY_PART]
+              for i in range(-(-len(value) // PROPERTY_PART))}
+    part = "docProps/custom.xml"
+    kept = []
+    if part in parts:
+        root = ET.fromstring(parts[part])
+        for p in root.findall(f"{_CP}property"):
+            n = p.get("name", "")
+            if re.fullmatch(re.escape(name) + r"_\d+", n):
+                continue  # replaced below, or a part past the new value's end
+            kept.append(ET.tostring(p, encoding="unicode").replace(f"ns0:", "").replace(
+                f'xmlns:ns0="{_CP[1:-1]}" ', "").replace("ns1:", "vt:").replace(f'xmlns:ns1="{_VT_NS}" ', ""))
+        pids = [int(p.get("pid", "1")) for p in root.findall(f"{_CP}property")]
+    else:
+        pids = []
+    pid = max(pids + [1]) + 1
+    new = []
+    for n, v in wanted.items():
+        new.append(f'<property fmtid="{_FMTID}" pid="{pid}" name={quoteattr(n)}><vt:lpwstr>{escape(v)}</vt:lpwstr></property>')
+        pid += 1
+    parts[part] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   f'<Properties xmlns="{_CP[1:-1]}" xmlns:vt="{_VT_NS}">'
+                   + "".join(kept + new) + "</Properties>").encode("utf-8")
+    if part not in names:
+        rels = parts["_rels/.rels"].decode("utf-8")
+        parts["_rels/.rels"] = rels.replace(
+            "</Relationships>", f'<Relationship Id="{_free_rid(rels)}" Type="{_CUSTOM_REL}" Target="{part}"/></Relationships>',
+            1).encode("utf-8")
+        types = parts["[Content_Types].xml"].decode("utf-8")
+        if f'PartName="/{part}"' not in types:
+            types = types.replace("</Types>", f'<Override PartName="/{part}" ContentType="{_CUSTOM_TYPE}"/></Types>', 1)
+        parts["[Content_Types].xml"] = types.encode("utf-8")
+    fd, tmp = tempfile.mkstemp(suffix=".docx", dir=os.path.dirname(path))
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in names + [n for n in parts if n not in names]:
+                z.writestr(n, parts[n])
+        shutil.copystat(path, tmp)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)

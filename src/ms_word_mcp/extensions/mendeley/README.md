@@ -238,3 +238,38 @@ ids are the library's, so the add-in's refresh finds the same references.
 
 Measured: Mendeley's API sits behind Cloudflare, which refuses Python's default
 client name (error 1010); the tool names itself.
+
+## Note styles: Mendeley Desktop's footnote citations
+
+Mendeley Cite takes no footnote styles and refuses a document with citations
+in its footnotes. A document in a note style (Chicago notes, say) keeps its
+citations as Mendeley Desktop made them, and the tools write them so:
+
+- `word_set_citation_style` with a note style, on a document without Mendeley
+  Cite citations, makes it a Desktop document: its custom properties
+  `Mendeley Citation Style_1` (the style) and `Mendeley Document_1` = `True`,
+  as Desktop writes them. Desktop's plugin works only on a document with the
+  latter; without it, it says "Please make sure you are properly signed in to
+  Mendeley Desktop" (measured).
+- `word_insert_citation` puts each citation in a footnote of its own, as a field
+  `ADDIN CSL_CITATION {json}` (made as Desktop makes it: a QUOTE field whose code
+  is then replaced), and renders every note with its number, so that a
+  reference cited again is shortened; notes after it are renumbered.
+- `word_insert_bibliography` adds Desktop's bibliography field (`ADDIN Mendeley
+  Bibliography CSL_BIBLIOGRAPHY `); `word_refresh_citations` renders all again;
+  `word_list_citations` lists them by note.
+- The style is Desktop's own copy when Desktop is on this computer (on Windows:
+  `%LOCALAPPDATA%\Mendeley Ltd\Mendeley Desktop\citationStyles-1.0`, then
+  `Program Files (x86)\Mendeley Desktop\citationStyles-1.0`; or
+  `WORD_MENDELEY_DESKTOP_STYLES`): Desktop renders with it, and it can be years
+  older than the CSL repository's (its Chicago notes are of 2018). Without it,
+  the repository's file as of September 2022 (when Desktop was last
+  distributed), and the answer says that Desktop's copy may differ.
+
+Measured with Mendeley Desktop 1.19.8 and its Word plugin on Windows: the
+tool's notes, bibliography, italics and field JSON are what Desktop's own
+refresh leaves (Chicago full notes, four notes of two references, a repeat
+with a page, a bibliography); Desktop leaves out the label "page" (CSL's
+default), and lays the bibliography out with a 24 pt hanging indent in single
+spacing. Changing or deleting a footnote citation: delete its note
+(`word_delete_note`) and insert it again, then refresh.
