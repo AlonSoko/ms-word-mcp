@@ -223,11 +223,13 @@ references up in the library online with `library: true`, or in a group's
 library with `group` (its name or id, from `word_list_mendeley_groups`), by id,
 DOI, PMID or title.
 
-It needs a Mendeley app's id (`WORD_MENDELEY_CLIENT_ID`, or `client_id` in
-`~/.config/ms-word-mcp/mendeley-app.json`); the app is registered once at
-https://dev.mendeley.com/myapps.html with the redirect URL
-`http://localhost:8642/mendeley/callback`, by whoever ships or sets up the tool.
-With the id alone, the sign-in is OAuth 2's implicit flow: no secret, a token
+It is opt-in: it needs a Mendeley app of your own, since ms-word-mcp has none
+built in. Register one at https://dev.mendeley.com/myapps.html with the
+redirect URL `http://localhost:8642/mendeley/callback`, and give its id
+(`WORD_MENDELEY_CLIENT_ID`, or `client_id` in
+`~/.config/ms-word-mcp/mendeley-app.json`). Without one, the sign-in says so and
+how; everything else here (the library on this computer, BibTeX files, DOI and
+PubMed lookups, the document's own citations) needs no app. With an id alone, the sign-in is OAuth 2's implicit flow: no secret, a token
 for an hour, then `word_mendeley_sign_in` again (measured: Mendeley issues it,
 and it reads the library and groups). With the app's secret too
 (`WORD_MENDELEY_CLIENT_SECRET`, or `client_secret` in that file), it is the

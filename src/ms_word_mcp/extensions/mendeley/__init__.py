@@ -2121,9 +2121,11 @@ def register(mcp) -> None:
         """Sign in to Mendeley, so that the tools read the library online
         (`library`, `group`): the browser opens Mendeley's page, the user
         approves, and the token is kept on this computer, readable by the
-        user only. Needs a Mendeley app's id (WORD_MENDELEY_CLIENT_ID, or
-        ~/.config/ms-word-mcp/mendeley-app.json): with it alone the sign-in
-        lasts an hour; with the app's secret too, it is renewed as it expires."""
+        user only. Opt-in: it needs a Mendeley app of the user's own (its id in
+        WORD_MENDELEY_CLIENT_ID or ~/.config/ms-word-mcp/mendeley-app.json;
+        without one it says how to register it). With the id alone it lasts an
+        hour; with the app's secret too, it is renewed as it expires. The
+        library on this computer, BibTeX files and DOI/PubMed lookups need no app."""
         return await call(_mendeley_sign_in_impl)
 
     @mcp.tool(name="word_list_mendeley_groups", annotations=annotations("List Mendeley groups", READ_ONLY))

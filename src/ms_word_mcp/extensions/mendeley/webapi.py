@@ -43,6 +43,18 @@ class ApiError(RuntimeError):
     """Mendeley's API answered an error, or could not be reached."""
 
 
+def no_app() -> NotSignedIn:
+    """Reading the library online is opt-in: it needs a Mendeley app of the user's own."""
+    return NotSignedIn(
+        "Reading the Mendeley library online needs a Mendeley app of your own (ms-word-mcp has none "
+        "built in): register one at https://dev.mendeley.com/myapps.html with the redirect URL "
+        f"{REDIRECT}, and put its id in WORD_MENDELEY_CLIENT_ID or in {APP_FILE} "
+        '({"client_id": "..."}). The id alone signs in for an hour at a time; with the app\'s secret '
+        "too (WORD_MENDELEY_CLIENT_SECRET, or client_secret in that file) it stays signed in. "
+        "Without an app, the library on this computer (Mendeley Reference Manager's), BibTeX files, "
+        "and DOI and PubMed lookups still work.")
+
+
 def credentials() -> tuple[str, str]:
     cid, secret = os.environ.get("WORD_MENDELEY_CLIENT_ID"), os.environ.get("WORD_MENDELEY_CLIENT_SECRET")
     if not (cid and secret) and os.path.isfile(APP_FILE):
@@ -50,11 +62,7 @@ def credentials() -> tuple[str, str]:
             data = json.load(fh)
         cid, secret = cid or str(data.get("client_id") or ""), secret or str(data.get("client_secret") or "")
     if not (cid and secret):
-        raise NotSignedIn(
-            "No Mendeley app: register one at https://dev.mendeley.com/myapps.html with the redirect "
-            f"URL {REDIRECT}, and put its id and secret in {APP_FILE} "
-            '({"client_id": "...", "client_secret": "..."}) or in WORD_MENDELEY_CLIENT_ID and '
-            "WORD_MENDELEY_CLIENT_SECRET.")
+        raise no_app()
     return cid, secret
 
 
@@ -99,13 +107,15 @@ else { document.getElementById("m").textContent = "Mendeley gave no token. Try a
 
 
 def client_id() -> str:
-    """The app's id, which is all the implicit flow needs (no secret)."""
+    """The app's id, which is all the implicit flow needs (no secret): the one set
+    (WORD_MENDELEY_CLIENT_ID, or the app file). None is built in: without one,
+    NotSignedIn says how to register an app."""
     cid = os.environ.get("WORD_MENDELEY_CLIENT_ID")
     if not cid and os.path.isfile(APP_FILE):
         with open(APP_FILE, encoding="utf-8") as fh:
             cid = str(json.load(fh).get("client_id") or "")
     if not cid:
-        raise NotSignedIn(credentials.__doc__ or "No Mendeley app id.")
+        raise no_app()
     return cid
 
 

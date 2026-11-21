@@ -362,3 +362,23 @@ def test_the_secret_free_sign_in_takes_the_token_from_the_fragment(monkeypatch, 
     assert "location.hash" in seen["page"] and "Signed in" in seen["done"]
     assert tok["access_token"] == "tok" and tok["flow"] == "implicit" and "refresh_token" not in tok
     assert oct(os.stat(W.TOKEN_FILE).st_mode & 0o777) == "0o600"
+
+
+def test_with_no_app_set_the_sign_in_says_how_to_register_one(monkeypatch, tmp_path):
+    """No app is built in: reading the library online is opt-in."""
+    from ms_word_mcp.extensions.mendeley import webapi as W
+
+    monkeypatch.setattr(W, "APP_FILE", str(tmp_path / "none.json"))
+    monkeypatch.setattr(W, "TOKEN_FILE", str(tmp_path / "token.json"))
+    monkeypatch.delenv("WORD_MENDELEY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("WORD_MENDELEY_CLIENT_SECRET", raising=False)
+    assert not hasattr(W, "DEFAULT_CLIENT_ID")
+    opened = []
+    with pytest.raises(W.NotSignedIn) as exc:
+        W.sign_in(open_browser=opened.append)
+    assert not opened  # refused before any browser opens
+    msg = str(exc.value)
+    assert "dev.mendeley.com/myapps.html" in msg and W.REDIRECT in msg and "WORD_MENDELEY_CLIENT_ID" in msg
+    assert "on this computer" in msg
+    monkeypatch.setenv("WORD_MENDELEY_CLIENT_ID", "999")
+    assert W.client_id() == "999"
