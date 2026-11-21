@@ -153,6 +153,8 @@ of 108 citations; `tests/live.py` repeats the extension's part on both platforms
 | Citations changed by word_set_citation (a reference added and one taken out, a page and a prefix, a chapter, authors suppressed), then the refresh, in Biomedicine & Pharmacotherapy | Taken as its own, every field kept; shown `[1]`, `[see 2]`, `[3]`, `[4]`: that style's in-text form is the number alone (its CSL parent, elsevier-with-titles, has no locator in it), while a prefix is always printed |
 | The same, after switching the style to APA 7th edition | `(Burnstock, 2006)`, `(see Mücke & Litvinovitch, 2020, p. 5)`, `(Ebi et al., 2021, Chapter 3)`, `(2026)` |
 | A citation deleted by word_delete_citation, another given its own text, a bibliography inserted by word_insert_bibliography, then the refresh | The text of its own kept (`[Mücke, own text]`); the others renumbered; the bibliography filled in the style, without the deleted citation's reference, still numbering the one with its own text by where it is first cited |
+| A PubMed lookup on Windows without the root certificate of api.ncbi.nlm.nih.gov's chain in the machine's stores (GoDaddy TLS Root CA - R1, taken out for the test) | Python's own check fails ("unable to get issuer certificate"); through truststore, which has Windows verify the chain, the lookup works |
+| The same root, a Windows request having been made to that host since | Not put back in the store by that request: only truststore's way works until it is |
 | A style changed in the pane, the document not saved since | The file still names the old style; the citations' text shows the new one |
 | A Desktop citation left in a footnote | The whole document refused ("citations in your footnotes"), until the document is reopened without it |
 
