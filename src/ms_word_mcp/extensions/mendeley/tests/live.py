@@ -504,6 +504,20 @@ def library_steps(lc):
                   shorts == ["Br. J. Pharmacol.", "Int. J. Environ. Res. Public Health"], shorts)
         lc.step("an unknown group refused", M._find_references_impl, "x", None, 5, False, False, "No Such Group",
                 check=lambda o: "No Mendeley group" in o.get("error", ""))
+        group = next((g for g in webapi.groups() if webapi.documents(g["id"])), None)
+        if group is None:
+            print("SKIPPED group steps: the signed-in account has no group with references")
+        else:
+            doc = webapi.documents(group["id"])[0]
+            title = doc.get("title", "")
+            lc.step(f"found in the group '{group['name']}'", M._find_references_impl, title, None, 5, False, False,
+                    group["name"], check=lambda o: any(r.get("id") == doc["id"] for r in o["references"]))
+            lc.step("cited from the group: the group's own id and its groupId", M._insert_citation_impl, 2, [title],
+                    None, None, "end", None, True, [], False, "nature", None, False, group["name"],
+                    undo="Insert citation",
+                    check=lambda o: o["references"][0]["id"] == doc["id"] and "from the Mendeley group" in o["notes"][0])
+            ids = [(e["id"], e["itemData"].get("groupId")) for c in M.citations() for e in c["data"]["citationItems"]]
+            lc.record("the group's reference keeps its group", (doc["id"], group["id"]) in ids, ids)
     finally:
         lc.call_document.reset(token)
 
