@@ -100,7 +100,8 @@ def edit_steps(lc) -> None:
                 [M.ReferenceDetails(reference="10.3390/IJERPH17217862", locator="5", prefix="see")],
                 None, False, undo="Change citation",
                 check=lambda o: o.get("text") == "[2]" and o["references"][0].get("locator") == "5"
-                and o["references"][0].get("label") == "page" and "locators" in o["warnings"][0])
+                and o["references"][0].get("locator_label") == "page" and o["references"][0]["label"].startswith("Mücke")
+                and "locators" in o["warnings"][0])
         lc.step("read back as Mendeley Cite keeps it", M._list_citations_impl, 2, 1,
                 check=lambda o: o["citations"][0]["references"][0].get("prefix") == "see"
                 and "after_refresh" not in o["citations"][0]
@@ -108,7 +109,7 @@ def edit_steps(lc) -> None:
         lc.step("a new citation with a chapter", M._insert_citation_impl, 3, ["Mucke2020"], None, None,
                 "start", bib, False, [M.ReferenceDetails(reference="Mucke2020", locator="3", label="chapter")],
                 undo="Insert citation",
-                check=lambda o: o.get("text") == "[2]" and o["references"][0].get("label") == "chapter")
+                check=lambda o: o.get("text") == "[2]" and o["references"][0].get("locator_label") == "chapter")
         lc.step("emptying a citation is refused", M._set_citation_impl, 1, [], ["Burnstock, 2006"], [],
                 None, False, check=lambda o: "delete it instead" in o.get("error", ""))
         lc.step("a citation that is not there", M._set_citation_impl, 9, ["Ebi2021"], [], [], bib, False,

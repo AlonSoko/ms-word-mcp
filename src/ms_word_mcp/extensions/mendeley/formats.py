@@ -307,10 +307,23 @@ def infer_style(texts: list[str]) -> dict | None:
 def document_style(settings: dict | None, texts: list[str]) -> dict:
     """The document's citation style: what the saved file names (Mendeley
     Cite's style, else Mendeley Desktop's), with the form its numbers take
-    read from the citations' text; or, without a file, what the text shows."""
+    read from the citations' text; or, without a file, what the text shows.
+    A file older than the document (`settings["note"]`: unsaved changes) that
+    the text contradicts gives way to the text: the style was changed since."""
     named = style(settings) if settings else None
     seen = infer_style(texts)
     out: dict = {}
+    if named and seen and settings.get("note") and named.get("format") and seen["format"] != named["format"]:
+        out = {"format": seen["format"], "format_from": "the citations' text",
+               "source": "the citations' text",
+               "saved_style": named.get("title") or named.get("id"),
+               "why": (f"The saved file names {named.get('title') or named.get('id')} "
+                       f"({named['format']}), but the document has unsaved changes and its "
+                       f"citations read as {seen['format']}: the style was changed since. Save "
+                       "the document to read its new style's name.")}
+        if seen["format"] == "numeric":
+            out.update({k: seen[k] for k in ("open", "close", "separator")})
+        return out
     if named:
         out["source"] = named["source"]
         out.update({k: named[k] for k in ("title", "id") if named.get(k)})

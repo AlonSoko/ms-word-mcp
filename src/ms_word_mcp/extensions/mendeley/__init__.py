@@ -223,9 +223,9 @@ def author_date_text(entries: list[dict]) -> str:
 
 def reference_view(entry: dict) -> dict:
     out = summary(entry["itemData"])
-    for key in EXTRAS:
+    for key in EXTRAS:  # "label" is the reference's own (authors, year): the locator's is locator_label
         if key in entry:
-            out[key.replace("-", "_")] = entry[key]
+            out["locator_label" if key == "label" else key.replace("-", "_")] = entry[key]
     return out
 
 
@@ -679,7 +679,8 @@ def listing(cites: list[dict], start: int, limit: int, bibliography: bool,
     if found.get("settings", {}) and found["settings"].get("note"):
         out["style_note"] = found["settings"]["note"]
     if style["format"] != "numeric":
-        out["numbers"] = (f"A {style['format']} style: Mendeley Cite writes each citation's text "
+        article = "An" if style["format"][0] in "aeiou" else "A"
+        out["numbers"] = (f"{article} {style['format']} style: Mendeley Cite writes each citation's text "
                           "itself, so no number or text is predicted here.")
     seen = formats_seen(cites, found)
     if set(seen) - {"Mendeley Cite v3"}:

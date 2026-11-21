@@ -119,3 +119,15 @@ def test_the_documents_style_from_its_file_and_its_text():
         "Mendeley Desktop", F.STYLE, "author-date", "the citations' text")
     nothing = fmt.document_style(None, [])
     assert (nothing["source"], nothing["format"], nothing["open"]) == ("none found", "numeric", "[")
+
+
+def test_a_saved_file_older_than_the_document_gives_way_to_the_text():
+    bp = {"title": "Biomedicine & Pharmacotherapy", "format": "numeric"}
+    stale = {"add_in": {"MENDELEY_CITATIONS_STYLE": json.dumps(bp)}, "custom": {},
+             "note": "Read from the file as last saved: the document has unsaved changes."}
+    out = fmt.document_style(stale, ["(Burnstock, 2006)", "(see Mücke & Litvinovitch, 2020, p. 5)"])
+    assert (out["format"], out["saved_style"]) == ("author-date", "Biomedicine & Pharmacotherapy")
+    assert "unsaved changes" in out["why"] and "mismatch" not in out
+    saved = dict(stale); saved.pop("note")
+    assert fmt.document_style(saved, ["(Burnstock, 2006)"])["format"] == "numeric"
+

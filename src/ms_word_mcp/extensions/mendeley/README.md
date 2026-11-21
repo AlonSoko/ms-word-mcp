@@ -132,5 +132,8 @@ of 108 citations; `tests/live.py` repeats the extension's part on both platforms
 | Numbers | First appearance; `[7,8]`, three or more in a row as `[21–25]` |
 | A note typed inside a citation box, then the refresh | The box's text is rewritten: the note is gone |
 | A document word_upgrade_citations converted (Mendeley Cite v1/v2, Desktop fields of every form, an exported bookmark, a bibliography), then the refresh | Taken as its own: every citation renumbered, a reference cited both ways one entry, the bibliography rebuilt; a leftover placeholder removed; an unconverted Desktop field left alone |
+| Citations changed by word_set_citation (a reference added and one taken out, a page and a prefix, a chapter, authors suppressed), then the refresh, in Biomedicine & Pharmacotherapy | Taken as its own, every field kept; shown `[1]`, `[see 2]`, `[3]`, `[4]`: that style's in-text form is the number alone (its CSL parent, elsevier-with-titles, has no locator in it), while a prefix is always printed |
+| The same, after switching the style to APA 7th edition | `(Burnstock, 2006)`, `(see Mücke & Litvinovitch, 2020, p. 5)`, `(Ebi et al., 2021, Chapter 3)`, `(2026)` |
+| A style changed in the pane, the document not saved since | The file still names the old style; the citations' text shows the new one |
 | A Desktop citation left in a footnote | The whole document refused ("citations in your footnotes"), until the document is reopened without it |
 
