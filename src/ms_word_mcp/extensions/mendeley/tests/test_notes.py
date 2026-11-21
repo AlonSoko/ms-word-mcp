@@ -94,3 +94,18 @@ def test_desktop_sorts_its_bibliography_as_its_own_string_comparison_does():
     cites = [{"citationID": f"C{i}", "citationItems": [{"id": k, "itemData": {**d, "id": k}}]} for i, (k, d) in enumerate((("a", a), ("b", b)))]
     desk = R.render(cites, xml, notes=[1, 2], abbreviate=False, engine=R.DESKTOP_ENGINE, bibliography=True)["bibliography"]
     assert "Therapeutic" in desk[0] and "Therapeutic" not in desk[1]
+
+
+def test_offline_a_desktop_style_is_known_by_its_copy(monkeypatch):
+    """Measured in the offline bundle: setting Chicago notes failed when the
+    repository could not be reached, though Desktop's copy was at hand."""
+    from ms_word_mcp.extensions.mendeley import render as R
+
+    monkeypatch.setenv("WORD_MENDELEY_DESKTOP_STYLES", str(STYLES))
+    def offline(url):
+        raise R.Unavailable(f"{url} could not be reached (no network)")
+    monkeypatch.setattr(R, "_download", offline)
+    monkeypatch.setattr(R, "_ABBR", {})
+    xml, _ = N.desktop_style("chicago-fullnote-bibliography")
+    facts = N.style_facts(xml, "chicago-fullnote-bibliography")
+    assert facts["format"] == "note" and "Chicago" in facts["title"]

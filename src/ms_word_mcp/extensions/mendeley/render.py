@@ -126,10 +126,13 @@ def _repository_style(name: str) -> str:
         try:
             return _cached(f"style-{name}.csl", STYLES.format("dependent/" + name))
         except Unavailable as second:
-            if "answered 404" in str(first) and "answered 404" in str(second):
+            try:  # a style renamed since (Mendeley Desktop's names are old); offline, the list as cached
                 new = renamed().get(name)
-                if new and new != name:  # a style renamed since (Mendeley Desktop's names are old)
-                    return _repository_style(new)
+            except Unavailable:
+                new = None
+            if new and new != name:
+                return _repository_style(new)
+            if "answered 404" in str(first) and "answered 404" in str(second):
                 raise Unavailable(f"'{name}' is not a style of the CSL repository (the name in "
                                   "zotero.org/styles, as \"apa\" or \"nlm-citation-sequence\")") from second
             raise

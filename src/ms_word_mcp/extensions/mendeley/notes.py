@@ -189,3 +189,15 @@ def render(cited: list[dict], xml: str, lang: str = "en-US", bibliography: bool 
         clusters.append({"citationID": f"NOTE-{n}", "citationItems": entries})
     return engine.render(clusters, xml, lang, bibliography=bibliography, output="html",
                          notes=[f["note"] for f in cited], abbreviate=False, engine=engine.DESKTOP_ENGINE)
+
+
+def style_facts(xml: str, style_id: str) -> dict:
+    """A style's title, format and locale read from its own XML (as render.style_info
+    reads the repository's), for a style had from Desktop's copy."""
+    root = ET.fromstring(xml)
+    ns = engine.CSL_NS
+    info = root.find(f"{ns}info")
+    title = (info.findtext(f"{ns}title") if info is not None else None) or engine.style_name(style_id)
+    return {"id": "https://www.zotero.org/styles/" + engine.style_name(style_id), "title": title,
+            "format": "note" if root.get("class") == "note" else "in-text",
+            "locale": root.get("default-locale") or "en-US"}

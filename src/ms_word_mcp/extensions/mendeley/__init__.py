@@ -1669,9 +1669,14 @@ def desktop_note_style(scanned: dict, style: str | None = None, style_file: str 
     try:  # the repository says cheaply whether it is a note style; Desktop's copy is had only then
         if engine.style_info(sid)["format"] != "note":
             return None
+    except engine.Unavailable:
+        pass  # offline: Desktop's copy (on this computer, or cached) says it below
+    try:
         xml, source = desktop_notes.desktop_style(sid)
     except engine.Unavailable as exc:
         raise ValueError(f"The style '{sid}' cannot be had: {exc}. Nothing was changed.") from exc
+    if not desktop_notes.is_note_style(xml):
+        return None
     return xml, source, sid, _style_lang(xml)
 
 
@@ -1891,7 +1896,11 @@ def _set_citation_style_impl(style, locale, save):
     try:
         info = engine.style_info(style_id)
     except engine.Unavailable as exc:
-        raise ValueError(f"The style '{style}' cannot be had: {exc}. Nothing was changed.") from exc
+        try:  # offline: a style Mendeley Desktop has (on this computer, or cached) is known by its copy
+            xml, _ = desktop_notes.desktop_style(style_id)
+            info = desktop_notes.style_facts(xml, style_id)
+        except engine.Unavailable:
+            raise ValueError(f"The style '{style}' cannot be had: {exc}. Nothing was changed.") from exc
     if info["format"] == "note":
         return _set_desktop_note_style(path, style_id, info)
     lang = locale or info["locale"]
