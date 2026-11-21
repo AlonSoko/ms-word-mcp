@@ -82,6 +82,15 @@ number set in a 32 pt margin with a tab after it. On a thesis of 143
 references, and on an APA bibliography, the tool's refresh writes what the
 add-in's wrote, text, italics and tabs, entry for entry.
 
+One thing the tool cannot do as the add-in does: journal abbreviations. At
+its refresh, Mendeley Cite fills a reference's abbreviated journal name
+(`container-title-short`: "Br. J. Pharmacol.") from the library and its
+catalog (measured); the library on this computer keeps no abbreviations. In
+a style that prints them (Nature, Vancouver...), a reference without one is
+written with its full journal name, and `word_refresh_citations` names
+those references (`abbreviations`). Given the same data, the tool renders
+what the add-in renders.
+
 ## A citation's own text
 
 `own_text` is Mendeley Cite's manual override: the citation shows that text,
@@ -177,6 +186,7 @@ of 108 citations; `tests/live.py` repeats the extension's part on both platforms
 | Mendeley Reference Manager's database on Windows | The same format as on the Mac, and the same library ids for the same account |
 | A PubMed lookup on Windows without the root certificate of api.ncbi.nlm.nih.gov's chain in the machine's stores (GoDaddy TLS Root CA - R1, taken out for the test) | Python's own check fails ("unable to get issuer certificate"); through truststore, which has Windows verify the chain, the lookup works |
 | The same root, a Windows request having been made to that host since | Not put back in the store by that request: only truststore's way works until it is |
+| Citations and a bibliography written by the tool in Nature's style (superscript citations, italic journals, bold volumes), then the add-in's refresh in Nature | Citations and formatting unchanged; the journal names abbreviated where the tool's data had none, the add-in having filled `container-title-short` (from the library, and for a PubMed reference in no library too: "Psychiatry Res."); rendered again from that data, the tool predicts no change |
 | A style changed in the pane, the document not saved since | The file still names the old style; the citations' text shows the new one |
 | A Desktop citation left in a footnote | The whole document refused ("citations in your footnotes"), until the document is reopened without it |
 

@@ -265,3 +265,13 @@ def test_a_bibliography_entry_as_mendeley_cite_writes_it():
     text, spans = K.entry('<div class="csl-entry">Burnstock, G. (2006). <i>British Journal</i>, <i>147</i>, 1. </div>')
     assert text == "Burnstock, G. (2006). British Journal, 147, 1."
     assert [text[a:b] for a, b, _ in spans] == ["British Journal", "147"]
+
+
+def test_references_without_an_abbreviation_are_named_in_a_style_that_prints_one():
+    found = [{"data": {"citationItems": [
+        {"id": "a", "itemData": {"container-title": "British Journal of Pharmacology", "author": [{"family": "Burnstock"}], "issued": {"date-parts": [[2006]]}}},
+        {"id": "b", "itemData": {"container-title": "The Lancet", "container-title-short": "Lancet"}}]}}]
+    short = {"xml": '<style><text variable="container-title" form="short"/></style>'}
+    full = {"xml": '<style><text variable="container-title"/></style>'}
+    assert M.unabbreviated(short, found) == ["Burnstock, 2006"]
+    assert M.unabbreviated(full, found) == []

@@ -1435,6 +1435,28 @@ def _insert_bibliography_impl(after):
 HANGING, MARGIN_NUMBER = 24.0, 32.0
 
 
+def unabbreviated(eng: dict, found: list[dict]) -> list[str]:
+    """References without an abbreviated journal name, in a style that prints one:
+    Mendeley Cite fills it from the library and its catalog at its refresh
+    (measured), which the library on this computer does not keep."""
+    if not re.search(r'variable="container-title"[^>]*form="short"|form="short"[^>]*variable="container-title"',
+                     eng["xml"]):
+        return []
+    seen, out = set(), []
+    for c in found:
+        for it in (c["data"] or {}).get("citationItems", []):
+            d = it.get("itemData") or {}
+            if it["id"] not in seen and d.get("container-title") and not d.get("container-title-short"):
+                seen.add(it["id"])
+                out.append(label(d))
+    return out
+
+
+ABBREVIATIONS = ("The style abbreviates journal names, and these references have no abbreviation in "
+                 "their data, so their full journal name is written: {refs}. Mendeley Cite's refresh "
+                 "fills abbreviations from the library (measured).")
+
+
 def write_bibliography(eng: dict, found: list[dict]) -> dict | None:
     """The bibliography's entries, rendered and formatted, in its box (the
     first, as Mendeley Cite keeps one). None when the document has none."""
@@ -1463,7 +1485,11 @@ def write_bibliography(eng: dict, found: list[dict]) -> dict | None:
         for a, b, flags in spans:
             _font(at + _u16(entry_text[:a]), at + _u16(entry_text[:b]), dict.fromkeys(flags, True))
         at += _u16(entry_text) + 1
-    return {"entries": len(entries), "index": boxes[0]["index"], "first": entries[0][0][:120] if entries else ""}
+    out = {"entries": len(entries), "index": boxes[0]["index"], "first": entries[0][0][:120] if entries else ""}
+    missing = unabbreviated(eng, cited)
+    if missing:
+        out["abbreviations"] = ABBREVIATIONS.format(refs="; ".join(missing))
+    return out
 
 
 def _refresh_citations_impl(bibliography, style=None, style_file=None):
