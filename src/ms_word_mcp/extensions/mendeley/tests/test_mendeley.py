@@ -24,16 +24,6 @@ def test_a_tag_round_trips_as_mendeley_writes_it():
     assert list(data["citationItems"][0]) == ["id", "itemData", "isTemporary"]
 
 
-@pytest.mark.parametrize("numbers, text", [
-    ([1], "[1]"), ([8, 7], "[7,8]"), ([21, 22, 23, 24, 25], "[21–25]"),
-    ([45, 50, 51, 52], "[45,50–52]"), ([3, 3, 1], "[1,3]"),
-])
-def test_numbers_read_as_mendeley_writes_them(numbers, text):
-    assert M.numbers_text(numbers) == text
-
-
-def test_a_reference_is_numbered_where_it_is_first_cited():
-    assert M.numbering([cite("a"), cite("b", "c"), cite("a", "d")]) == [[1], [2, 3], [1, 4]]
 
 
 def test_a_bibtex_file_gives_mendeleys_item_data():
@@ -78,12 +68,6 @@ def test_the_extension_declares_what_extensions_need():
     assert all(hasattr(M, n) for n in extensions.REQUIRED) and M.NAME == "mendeley"
 
 
-def test_numbers_take_the_styles_form():
-    paren = {"format": "numeric", "open": "(", "close": ")", "separator": ", "}
-    assert M.numbers_text([8, 7, 21, 22, 23], paren) == "(7, 8, 21–23)"
-    bare = {"format": "numeric", "open": "", "close": "", "separator": ","}
-    assert M.numbers_text([3, 1], bare) == "1,3"
-
 
 def _entry(key="Ebi2021", **extra):
     entries = {e["key"]: e for e in M.parse_bibtex(open(BIB, encoding="utf-8").read())}
@@ -113,11 +97,6 @@ def test_a_reference_of_a_citation_is_found_by_id_doi_pmid_or_label():
     with pytest.raises(ValueError, match="not one of this citation's references"):
         M.find_in(entries, "Mucke2020")
 
-
-def test_an_author_date_stand_in():
-    a = _entry("Ebi2021", prefix="see", locator="5", label="page")
-    b = _entry("Burnstock2006", **{"suppress-author": True})
-    assert M.author_date_text([a, b]) == "(see Ebi et al., 2021, p. 5; 2006)"
 
 
 def test_a_change_must_change_something():
@@ -209,3 +188,42 @@ def test_a_pmid_found_nowhere_else_is_looked_up_only_when_asked(monkeypatch):
     monkeypatch.setattr(online, "fetch", down)
     with pytest.raises(ValueError, match="could not be reached"):
         M.resolve(["41192273"], {}, None, online=True)
+
+
+def test_a_style_to_render_with_or_a_clear_no(monkeypatch, tmp_path):
+    monkeypatch.delenv(M.STYLE_SETTING, raising=False)
+    with pytest.raises(ValueError, match="names none yet.*Give `style`"):
+        M.engine_style({"format": "numeric", "source": "none found"}, None, None)
+    with pytest.raises(ValueError, match="unsaved changes.*Give `style`"):
+        M.engine_style({"format": "author-date", "why": "the saved file names B&P, but the document has unsaved changes"}, None, None)
+    csl = tmp_path / "mine.csl"
+    csl.write_text('<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0"><info/></style>', encoding="utf-8")
+    eng = M.engine_style({"format": "numeric", "locale": "de-DE"}, None, str(csl))
+    assert (eng["lang"], eng["name"]) == ("de-DE", str(csl)) and "<style" in eng["xml"]
+    with pytest.raises(ValueError, match="no style file"):
+        M.engine_style({}, None, str(tmp_path / "missing.csl"))
+
+
+def test_a_dependent_style_brings_its_parent_and_citeproc_is_checked(monkeypatch, tmp_path):
+    from ms_word_mcp.extensions.mendeley import render
+
+    monkeypatch.setenv("WORD_MENDELEY_CACHE", str(tmp_path))
+    files = {render.STYLES.format("bp"): b'<style xmlns="http://purl.org/net/xbiblio/csl" default-locale="en-GB"><info><link href="http://www.zotero.org/styles/elsevier-x" rel="independent-parent"/></info></style>',
+             render.STYLES.format("elsevier-x"): b'<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text"><info/><citation/></style>'}
+    monkeypatch.setattr(render, "_download", lambda url: files[url] if url in files else (_ for _ in ()).throw(render.Unavailable(f"{url} answered 404")))
+    xml = render.style_xml("https://www.zotero.org/styles/bp")
+    assert 'class="in-text"' in xml and 'default-locale="en-GB"' in xml
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["style-bp.csl", "style-elsevier-x.csl"]
+    with pytest.raises(render.Unavailable, match="not a style of the CSL repository"):
+        render.style_name("https://example.com/styles/APA Style 7")
+    monkeypatch.setattr(render, "_download", lambda url: b"// not citeproc")
+    with pytest.raises(render.Unavailable, match="is not the release expected"):
+        render.citeproc_source()
+    assert not (tmp_path / f"citeproc-{render.CITEPROC_VERSION}.js").exists()
+
+
+def test_rendered_html_as_a_citations_text():
+    assert M._plain("[2, p. 5]") == ("[2, p. 5]", False)
+    assert M._plain("(M&#38;M, <i>Nature</i>, 2020)") == ("(M&M, Nature, 2020)", True)
+    assert M._plain("<sup>1,2</sup>") == ("1,2", True)
+

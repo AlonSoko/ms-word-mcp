@@ -257,7 +257,12 @@ def style(settings: dict) -> dict | None:
     if raw:
         value = json.loads(raw)
         value = json.loads(value) if isinstance(value, str) else value
-        return {"source": "Mendeley Cite", **value}
+        out = {"source": "Mendeley Cite", **value}
+        code = settings["add_in"].get("MENDELEY_CITATIONS_LOCALE_CODE")
+        if code:
+            code = json.loads(code)
+            out["locale"] = json.loads(code) if isinstance(code, str) and code.startswith('"') else code
+        return out
     desktop = joined(settings["custom"], DESKTOP_STYLE)
     if desktop:
         return {"source": "Mendeley Desktop", "id": desktop}
@@ -326,7 +331,7 @@ def document_style(settings: dict | None, texts: list[str]) -> dict:
         return out
     if named:
         out["source"] = named["source"]
-        out.update({k: named[k] for k in ("title", "id") if named.get(k)})
+        out.update({k: named[k] for k in ("title", "id", "locale") if named.get(k)})
         if named.get("format"):
             out["format"] = named["format"]
     if "format" not in out:

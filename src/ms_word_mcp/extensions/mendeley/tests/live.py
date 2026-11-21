@@ -11,6 +11,10 @@ from ms_word_mcp.tools import content_controls as cc
 
 def run(lc) -> None:
     """`lc` is scripts/live_check.py: step(), call_document and the tool modules."""
+    import os
+
+    # New documents name no style until Mendeley Cite sets one: the thesis's, a numeric one.
+    os.environ.setdefault(M.STYLE_SETTING, "biomedicine-and-pharmacotherapy")
     citation_steps(lc)
     edit_steps(lc)
     lifecycle_steps(lc)
@@ -101,9 +105,9 @@ def edit_steps(lc) -> None:
         lc.step("a page and a prefix for one", M._set_citation_impl, 2, [], [],
                 [M.ReferenceDetails(reference="10.3390/IJERPH17217862", locator="5", prefix="see")],
                 None, False, None, undo="Change citation",
-                check=lambda o: o.get("text") == "[2]" and o["references"][0].get("locator") == "5"
-                and o["references"][0].get("locator_label") == "page" and o["references"][0]["label"].startswith("Mücke")
-                and "locators" in o["warnings"][0])
+                # As Mendeley Cite rendered it (measured): this style prints the prefix, not the page.
+                check=lambda o: o.get("text") == "[see 2]" and o["references"][0].get("locator") == "5"
+                and o["references"][0].get("locator_label") == "page" and o["references"][0]["label"].startswith("Mücke"))
         lc.step("read back as Mendeley Cite keeps it", M._list_citations_impl, 2, 1,
                 check=lambda o: o["citations"][0]["references"][0].get("prefix") == "see"
                 and "after_refresh" not in o["citations"][0]
@@ -118,7 +122,7 @@ def edit_steps(lc) -> None:
                 check=lambda o: "There is no citation 9" in o.get("error", ""))
         lc.step("the paragraphs read with them", lc.text._get_paragraphs_impl, 1, 3, False,
                 check=lambda o: [p["text"] for p in o["paragraphs"]]
-                == ["Heat harms.[1]", "Germany adapts.[2]", "[2]Purines signal.[1]"])
+                == ["Heat harms.[1]", "Germany adapts.[see 2]", "[2]Purines signal.[1]"])
         lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
                 check=lambda o: o.get("page") == 1)
         lc.step("close the document for changing citations", lc.documents._close_document_impl, False)
@@ -199,34 +203,32 @@ def online_steps(lc) -> None:
 
 
 def style_steps(lc) -> None:
-    """The document's style read from its citations: an author-date one gets
-    an author-year text and no numbers."""
+    """An author-date style (APA): citations rendered as Mendeley Cite renders them."""
     bib = str(F.BIB)
     other = lc.step("a document for an author-date style", lc.documents._create_document_impl, None, None)
     if "error" in other:
         return
     token = lc.call_document.set(other["full_name"])
+    texts = lambda o: [c["text"] for c in o.get("citations", [])]  # noqa: E731
     try:
         lc.step("two paragraphs", lc.text._insert_paragraphs_impl,
                 [{"text": "Heat harms.", "style": "Normal"}, {"text": "Purines signal.", "style": "Normal"}],
                 None, None)
-        made = lc.step("a first citation", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end",
-                       bib, False, [], undo="Insert citation")
-        if "error" in made:
-            return
-        c = M.citations()[0]
-        cc.update(c["start"], tag=M.encode_tag(M.with_text(c["data"], "(Ebi et al., 2021)")),
-                  text="(Ebi et al., 2021)")  # as an author-date style writes it
-        lc.step("the style read as author-date from the citation's text", M._list_citations_impl, 1, 50,
-                check=lambda o: o["style"]["format"] == "author-date" and "numbers" in o
-                and "after_refresh" not in o["citations"][0])
-        lc.step("a new citation gets its authors and year, nothing renumbered", M._insert_citation_impl,
-                2, ["Mucke2020", "Burnstock2006"], None, None, "end", bib, True, [], undo="Insert citation",
-                check=lambda o: o.get("text") == "(Mücke & Litvinovitch, 2020; Burnstock, 2006)"
-                and not o.get("renumbered") and "author-date" in o["warnings"][0])
-        lc.step("the first one kept its text", M._list_citations_impl, 1, 50,
-                check=lambda o: [c["text"] for c in o["citations"]]
-                == ["(Ebi et al., 2021)", "(Mücke & Litvinovitch, 2020; Burnstock, 2006)"])
+        lc.step("a citation in APA", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end", bib, False,
+                [], False, "apa", undo="Insert citation",
+                check=lambda o: o.get("text") == "(Ebi et al., 2021)" and o.get("rendered_with") == "apa")
+        lc.step("two references in one, ordered as APA orders them", M._insert_citation_impl, 2,
+                ["Mucke2020", "Burnstock2006"], None, None, "end", bib, True,
+                [M.ReferenceDetails(reference="Burnstock2006", locator="12", prefix="see")], False, "apa",
+                undo="Insert citation",
+                check=lambda o: o.get("text") == "(see Burnstock, 2006, p. 12; Mücke & Litvinovitch, 2020)")
+        lc.step("the style read as author-date, nothing to change at the refresh", M._list_citations_impl,
+                1, 50, "apa",
+                check=lambda o: o["style"]["format"] == "author-date" and "note" not in o
+                and texts(o) == ["(Ebi et al., 2021)", "(see Burnstock, 2006, p. 12; Mücke & Litvinovitch, 2020)"])
+        lc.step("without a style, what Mendeley Cite will show is said not to be predicted",
+                M._list_citations_impl, 1, 50, None, "/nowhere/missing.csl",
+                check=lambda o: "no style file" in o.get("after_refresh_note", "") and o["count"] == 2)
         lc.step("close the document for an author-date style", lc.documents._close_document_impl, False)
     finally:
         lc.call_document.reset(token)

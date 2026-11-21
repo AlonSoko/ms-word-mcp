@@ -1,0 +1,216 @@
+"""Citations and the bibliography as Mendeley Cite renders them.
+
+Mendeley Cite renders with citeproc-js 1.4.61 (its own bundle says so). The
+same release runs here, in an embedded V8 (mini-racer, no Node.js), and
+renders a document's citations and bibliography as the add-in does: measured
+on a thesis of 108 citations and 143 references and on APA citations with
+page, chapter, prefix and suppressed authors, letter for letter.
+
+citeproc-js is dual-licensed CPAL / AGPL, so it is not shipped: it is
+fetched from its release tag on first use, checked against a pinned SHA-256,
+and cached. A document's style (a CSL file) and its locale are fetched by
+their names from the CSL project's repositories and cached too; a style a
+document names that is a dependent style brings its parent. `style_file`
+takes a CSL file of one's own, for a computer offline.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from xml.etree import ElementTree as ET
+
+CITEPROC_VERSION = "1.4.61"
+CITEPROC_URL = f"https://raw.githubusercontent.com/Juris-M/citeproc-js/{CITEPROC_VERSION}/citeproc_commonjs.js"
+CITEPROC_SHA256 = "8e5ac08c1cef1fcb5f2188a66f2076bd6d83ab8f7d7a18c1c6d4a0fb5ede0dca"
+STYLES = "https://raw.githubusercontent.com/citation-style-language/styles/master/{}.csl"
+LOCALES = "https://raw.githubusercontent.com/citation-style-language/locales/master/locales-{}.xml"
+AGENT = "ms-word-mcp (Mendeley extension)"
+CSL_NS = "{http://purl.org/net/xbiblio/csl}"
+#: The keys of a cited reference citeproc-js takes.
+CITE_KEYS = ("id", "locator", "label", "prefix", "suffix", "suppress-author", "author-only")
+
+
+class Unavailable(RuntimeError):
+    """The engine, a style or a locale could not be had: what was tried, and why."""
+
+
+def cache_dir() -> str:
+    """Where what is fetched is kept: WORD_MENDELEY_CACHE, else the user's cache folder."""
+    base = os.environ.get("WORD_MENDELEY_CACHE")
+    if not base:
+        if os.name == "nt":
+            base = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "ms-word-mcp",
+                                "cache", "mendeley")
+        else:
+            base = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")),
+                                "ms-word-mcp", "mendeley")
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
+def _download(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - fixed https hosts
+            return r.read()
+    except urllib.error.HTTPError as exc:
+        raise Unavailable(f"{url} answered {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise Unavailable(f"{url} could not be reached ({exc})") from exc
+
+
+def _cached(name: str, url: str, check=None) -> str:
+    path = os.path.join(cache_dir(), name)
+    if not os.path.isfile(path):
+        data = _download(url)
+        if check:
+            check(data)
+        tmp = path + ".part"
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _check_citeproc(data: bytes) -> None:
+    got = hashlib.sha256(data).hexdigest()
+    if got != CITEPROC_SHA256:
+        raise Unavailable(f"citeproc-js {CITEPROC_VERSION} from {CITEPROC_URL} is not the release "
+                          f"expected (SHA-256 {got}, not {CITEPROC_SHA256}); nothing was cached")
+
+
+def citeproc_source() -> str:
+    return _cached(f"citeproc-{CITEPROC_VERSION}.js", CITEPROC_URL, _check_citeproc)
+
+
+def style_name(style_id: str) -> str:
+    """"https://www.zotero.org/styles/apa" → "apa"."""
+    name = style_id.rstrip("/").rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        raise Unavailable(f"'{style_id}' is not a style of the CSL repository")
+    return name
+
+
+def _parent(xml: str) -> str | None:
+    root = ET.fromstring(xml)
+    for link in root.iter(f"{CSL_NS}link"):
+        if link.get("rel") == "independent-parent":
+            return link.get("href")
+    return None
+
+
+def style_xml(style_id: str | None = None, style_file: str | None = None) -> str:
+    """A style ready to render: a dependent style's parent, with the dependent's
+    default locale if it has one."""
+    if style_file:
+        if not os.path.isfile(style_file):
+            raise Unavailable(f"There is no style file at '{style_file}'")
+        with open(style_file, encoding="utf-8") as fh:
+            xml = fh.read()
+    elif style_id:
+        name = style_name(style_id)
+        try:
+            xml = _cached(f"style-{name}.csl", STYLES.format(name))
+        except Unavailable:
+            xml = _cached(f"style-{name}.csl", STYLES.format("dependent/" + name))
+    else:
+        raise Unavailable("the document names no citation style")
+    parent = _parent(xml)
+    if not parent:
+        return xml
+    locale = ET.fromstring(xml).get("default-locale")
+    base = style_xml(parent)
+    if locale and "default-locale" not in base[:500]:
+        base = base.replace("<style ", f'<style default-locale="{locale}" ', 1)
+    return base
+
+
+def locale_xml(lang: str) -> str | None:
+    """A locale's terms ("en-US", "de-DE"; "de" is taken as itself); None when
+    the repository has none of that name."""
+    lang = lang.replace("_", "-")
+    try:
+        return _cached(f"locale-{lang}.xml", LOCALES.format(lang))
+    except Unavailable:
+        return None
+
+
+_ENGINE: dict = {}
+
+
+def _context():
+    """One V8 with citeproc-js loaded, for the life of the server."""
+    if "ctx" not in _ENGINE:
+        try:
+            from py_mini_racer import MiniRacer
+        except ImportError as exc:
+            raise Unavailable("mini-racer is not installed (pip install mini-racer, or "
+                              "ms-word-mcp[mendeley])") from exc
+        ctx = MiniRacer()
+        ctx.eval("var module = {exports: {}}; var exports = module.exports;")
+        ctx.eval(citeproc_source())
+        ctx.eval("var CSL = module.exports;")
+        ctx.eval(_RUN)
+        _ENGINE["ctx"] = ctx
+    return _ENGINE["ctx"]
+
+
+_RUN = """
+function mcpRender(job) {
+  job = JSON.parse(job);
+  var sys = {
+    retrieveLocale: function (lang) { return job.locales[lang] || job.locales["en-US"]; },
+    retrieveItem: function (id) { return job.items[id]; }
+  };
+  var e = new CSL.Engine(sys, job.style, job.lang);
+  e.setOutputFormat(job.format);
+  var texts = [], pre = [];
+  for (var i = 0; i < job.citations.length; i++) {
+    var r = e.processCitationCluster(job.citations[i], pre, []);
+    pre.push([job.citations[i].citationID, 0]);
+    for (var j = 0; j < r[1].length; j++) texts[r[1][j][0]] = r[1][j][1];
+  }
+  var b = job.bibliography ? e.makeBibliography() : null;
+  return JSON.stringify({texts: texts, bibliography: b ? b[1].map(function (s) { return s.trim(); }) : null});
+}
+"""
+
+
+def render(citations: list[dict], style: str, lang: str = "en-US", bibliography: bool = False,
+           output: str = "text") -> dict:
+    """Each citation's text, in document order, as Mendeley Cite renders it
+    (and the bibliography's entries, asked for). `citations` are Mendeley
+    citation data (citationID, citationItems with itemData)."""
+    items, clusters, seen = {}, [], set()
+    for n, data in enumerate(citations):
+        cid = data.get("citationID") or f"CITATION-{n}"
+        if cid in seen:  # a tracked move leaves two of one id; citeproc-js takes each once
+            cid = f"{cid}#{n}"
+        seen.add(cid)
+        cites = []
+        for it in data.get("citationItems", []):
+            items[it["id"]] = {**it.get("itemData", {}), "id": it["id"]}
+            cites.append({k: it[k] for k in CITE_KEYS if k in it})
+        clusters.append({"citationID": cid, "properties": {"noteIndex": 0}, "citationItems": cites})
+    locales = {}
+    for code in dict.fromkeys([lang, "en-US"]):
+        xml = locale_xml(code)
+        if xml:
+            locales[code] = xml
+    if "en-US" not in locales:
+        raise Unavailable("the en-US locale could not be had")
+    job = {"style": style, "lang": lang, "items": items, "citations": clusters, "locales": locales,
+           "bibliography": bibliography, "format": output}
+    try:
+        out = json.loads(_context().call("mcpRender", json.dumps(job, ensure_ascii=False)))
+    except Unavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a JavaScript error inside citeproc-js
+        raise Unavailable(f"citeproc-js could not render the citations ({exc})") from exc
+    return out
