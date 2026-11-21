@@ -131,3 +131,43 @@ def test_a_saved_file_older_than_the_document_gives_way_to_the_text():
     saved = dict(stale); saved.pop("note")
     assert fmt.document_style(saved, ["(Burnstock, 2006)"])["format"] == "numeric"
 
+
+
+def test_mendeley_cites_style_written_into_a_file_that_has_its_settings(tmp_path):
+    path = F.build(tmp_path / "with.docx")
+    before = {n for n in __import__("zipfile").ZipFile(path).namelist()}
+    assert fmt.set_add_in_settings(str(path), fmt.style_settings(
+        "https://www.zotero.org/styles/apa", "APA Style 7th edition", "author-date", "en-US")) == "changed"
+    settings = fmt.saved_settings(str(path))
+    assert fmt.style(settings) == {"source": "Mendeley Cite", "id": "https://www.zotero.org/styles/apa",
+                                   "title": "APA Style 7th edition", "format": "author-date",
+                                   "defaultLocale": "en-US", "isLocaleCodeValid": True, "locale": "en-US"}
+    assert fmt.saved_citations(settings)[0]["citationID"] == F.V1_ID  # the rest as it was
+    assert {n for n in __import__("zipfile").ZipFile(path).namelist()} == before
+
+
+def test_mendeley_cites_settings_added_to_a_file_that_has_none(tmp_path):
+    import zipfile
+
+    src = F.build(tmp_path / "full.docx")
+    bare = tmp_path / "bare.docx"
+    with zipfile.ZipFile(src) as z, zipfile.ZipFile(bare, "w") as out:
+        for n in z.namelist():
+            if "webextension" in n:
+                continue
+            data = z.read(n).decode("utf-8") if n.endswith((".xml", ".rels")) else z.read(n)
+            if n == "_rels/.rels":
+                data = __import__("re").sub(r'<Relationship[^>]*webextensiontaskpanes[^>]*/>', "", data)
+            if n == "[Content_Types].xml":
+                data = __import__("re").sub(r'<Override PartName="/word/webextensions/[^"]*"[^>]*/>', "", data)
+            out.writestr(n, data)
+    assert fmt.saved_settings(str(bare))["add_in"] == {}
+    assert fmt.set_add_in_settings(str(bare), fmt.style_settings(
+        "https://www.zotero.org/styles/nature", "Nature", "numeric", "en-GB")) == "added"
+    assert fmt.style(fmt.saved_settings(str(bare)))["title"] == "Nature"
+    names = zipfile.ZipFile(bare).namelist()
+    assert {"word/webextensions/webextension1.xml", "word/webextensions/taskpanes.xml",
+            "word/webextensions/_rels/taskpanes.xml.rels"} <= set(names)
+    types = zipfile.ZipFile(bare).read("[Content_Types].xml").decode()
+    assert "webextension1.xml" in types and "taskpanes.xml" in types
+    assert "webextensiontaskpanes" in zipfile.ZipFile(bare).read("_rels/.rels").decode()

@@ -347,3 +347,132 @@ def document_style(settings: dict | None, texts: list[str]) -> dict:
         out["source"] = "the citations' text" if seen else "none found"
     return out
 
+
+
+# -- writing Mendeley Cite's settings into a saved file -----------------------------------------
+
+_WE_NS = "http://schemas.microsoft.com/office/webextensions/webextension/2010/11"
+_TP_NS = "http://schemas.microsoft.com/office/webextensions/taskpanes/2010/11"
+_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_TASKPANES_REL = "http://schemas.microsoft.com/office/2011/relationships/webextensiontaskpanes"
+_WEBEXT_REL = "http://schemas.microsoft.com/office/2011/relationships/webextension"
+
+
+def _attr(value: str) -> str:
+    from xml.sax.saxutils import quoteattr
+
+    return quoteattr(value)
+
+
+def _webextension_xml(props: dict[str, str]) -> str:
+    import uuid as _uuid
+
+    body = "".join(f"<we:property name={_attr(k)} value={_attr(v)}/>" for k, v in props.items())
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<we:webextension xmlns:we="{_WE_NS}" id="{{{str(_uuid.uuid4()).upper()}}}">'
+            f'<we:reference id="{ADD_IN_ID}" version="1.55.1.0" store="en-US" storeType="OMEX"/>'
+            f'<we:alternateReferences><we:reference id="{ADD_IN_ID.upper()}" version="1.55.1.0" store="" '
+            'storeType="OMEX"/></we:alternateReferences>'
+            f"<we:properties>{body}</we:properties><we:bindings/>"
+            f'<we:snapshot xmlns:r="{_R_NS}"/></we:webextension>')
+
+
+def _set_props(xml: str, props: dict[str, str]) -> str:
+    """Mendeley Cite's webextension part with these properties set, the rest as it was."""
+    for name, value in props.items():
+        new = f"<we:property name={_attr(name)} value={_attr(value)}/>"
+        pattern = re.compile(r'<we:property name="' + re.escape(name) + r'" value="[^"]*"\s*/>')
+        if pattern.search(xml):
+            xml = pattern.sub(lambda m: new, xml, count=1)
+        elif "</we:properties>" in xml:
+            xml = xml.replace("</we:properties>", new + "</we:properties>", 1)
+        elif "<we:properties/>" in xml:
+            xml = xml.replace("<we:properties/>", f"<we:properties>{new}</we:properties>", 1)
+        else:
+            raise ValueError("Mendeley Cite's part in this file has no properties element")
+    return xml
+
+
+def set_add_in_settings(path: str, props: dict[str, str]) -> str:
+    """Write Mendeley Cite's settings (its document settings, as the add-in keeps
+    them) into a saved .docx, adding the add-in's part when the file has none.
+    The file is rewritten through a temporary copy. Says what was done."""
+    import os
+    import shutil
+    import tempfile
+
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        parts = {n: z.read(n) for n in names}
+    mine = None
+    for n in names:
+        if n.startswith("word/webextensions/webextension") and n.endswith(".xml"):
+            ref = ET.fromstring(parts[n]).find(f"{_WE}reference")
+            if ref is not None and ref.get("id", "").lower() == ADD_IN_ID:
+                mine = n
+    if mine:
+        parts[mine] = _set_props(parts[mine].decode("utf-8"), props).encode("utf-8")
+        done = "changed"
+    else:
+        n = 1
+        while f"word/webextensions/webextension{n}.xml" in parts:
+            n += 1
+        mine = f"word/webextensions/webextension{n}.xml"
+        parts[mine] = _webextension_xml(props).encode("utf-8")
+        types = parts["[Content_Types].xml"].decode("utf-8")
+        overrides = [(f"/{mine}", "application/vnd.ms-office.webextension+xml")]
+        tp, tp_rels = "word/webextensions/taskpanes.xml", "word/webextensions/_rels/taskpanes.xml.rels"
+        if tp not in parts:
+            parts[tp] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                         f'<wetp:taskpanes xmlns:wetp="{_TP_NS}"></wetp:taskpanes>').encode("utf-8")
+            overrides.append((f"/{tp}", "application/vnd.ms-office.webextensiontaskpanes+xml"))
+            root = parts["_rels/.rels"].decode("utf-8")
+            rid = _free_rid(root)
+            parts["_rels/.rels"] = root.replace(
+                "</Relationships>", f'<Relationship Id="{rid}" Type="{_TASKPANES_REL}" Target="{tp}"/></Relationships>', 1
+            ).encode("utf-8")
+        rels = parts.get(tp_rels, f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{_REL_NS}"></Relationships>'.encode("utf-8")).decode("utf-8")
+        rid = _free_rid(rels)
+        rels = rels.replace("</Relationships>", f'<Relationship Id="{rid}" Type="{_WEBEXT_REL}" Target="{mine.rsplit("/", 1)[1]}"/></Relationships>', 1)
+        if "</Relationships>" not in rels:
+            rels = rels.replace("<Relationships xmlns=\"" + _REL_NS + "\"/>", f'<Relationships xmlns="{_REL_NS}"><Relationship Id="{rid}" Type="{_WEBEXT_REL}" Target="{mine.rsplit("/", 1)[1]}"/></Relationships>')
+        parts[tp_rels] = rels.encode("utf-8")
+        panes = parts[tp].decode("utf-8")
+        pane = (f'<wetp:taskpane dockstate="right" visibility="0" width="438" row="1">'
+                f'<wetp:webextensionref xmlns:r="{_R_NS}" r:id="{rid}"/></wetp:taskpane>')
+        panes = panes.replace("</wetp:taskpanes>", pane + "</wetp:taskpanes>", 1) if "</wetp:taskpanes>" in panes \
+            else re.sub(r"<wetp:taskpanes([^>]*)/>", lambda m: f"<wetp:taskpanes{m.group(1)}>{pane}</wetp:taskpanes>", panes)
+        parts[tp] = panes.encode("utf-8")
+        for part, ctype in overrides:
+            if f'PartName="{part}"' not in types:
+                types = types.replace("</Types>", f'<Override PartName="{part}" ContentType="{ctype}"/></Types>', 1)
+        parts["[Content_Types].xml"] = types.encode("utf-8")
+        done = "added"
+    fd, tmp = tempfile.mkstemp(suffix=".docx", dir=os.path.dirname(path))
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in names + [n for n in parts if n not in names]:
+                z.writestr(n, parts[n])
+        shutil.copystat(path, tmp)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return done
+
+
+def _free_rid(rels_xml: str) -> str:
+    used = set(re.findall(r'Id="(rId\d+)"', rels_xml))
+    n = 1
+    while f"rId{n}" in used:
+        n += 1
+    return f"rId{n}"
+
+
+def style_settings(style_id: str, title: str, fmt_: str, locale: str) -> dict[str, str]:
+    """Mendeley Cite's style and language settings, as it writes them (measured)."""
+    value = json.dumps({"id": style_id, "title": title, "format": fmt_, "defaultLocale": locale,
+                        "isLocaleCodeValid": True}, ensure_ascii=False, separators=(",", ":"))
+    return {"MENDELEY_CITATIONS_STYLE": value, "MENDELEY_CITATIONS_LOCALE_CODE": json.dumps(locale)}

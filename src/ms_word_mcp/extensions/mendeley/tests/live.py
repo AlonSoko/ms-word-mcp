@@ -20,6 +20,8 @@ def run(lc) -> None:
     lifecycle_steps(lc)
     online_steps(lc)
     refresh_steps(lc)
+    protect_steps(lc)
+    style_change_steps(lc)
     style_steps(lc)
     format_steps(lc)
 
@@ -245,6 +247,106 @@ def refresh_steps(lc) -> None:
         lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
                 check=lambda o: o.get("page") == 1)
         lc.step("close the document for refreshing", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def _type_into(start: int) -> str:
+    """Try to type "x" just inside a citation, as a person would: what Word did."""
+    doc = backend.word.document()
+    try:
+        if backend.IS_MACOS:
+            doc.create_range(start=start + 1, end_=start + 1).content.set("x")
+        else:
+            doc.Range(start + 1, start + 1).InsertAfter("x")
+    except Exception as exc:  # noqa: BLE001 - refused, as wanted
+        return f"refused: {str(exc)[:80]}"
+    return "typed"
+
+
+def protect_steps(lc) -> None:
+    """Citations and the bibliography protected: typing into them refused, the tools still updating them."""
+    bib = str(F.BIB)
+    other = lc.step("a document for protecting citations", lc.documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("three paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": t, "style": "Normal"} for t in ("Heat harms.", "Purines signal.", "References")],
+                None, None)
+        lc.step("a citation", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end", bib, False, [], False,
+                "nature", undo="Insert citation")
+        lc.step("another", M._insert_citation_impl, 2, ["Burnstock2006"], None, None, "end", bib, False, [],
+                False, "nature", undo="Insert citation")
+        lc.step("the bibliography", M._insert_bibliography_impl, 3, undo="Insert bibliography")
+        cc.update(cc.controls(M.BIBLIOGRAPHY)[0]["start"], lock_contents=True)  # as someone may have
+        lc.step("protected, a locked bibliography unlocked", M._protect_citations_impl, True,
+                undo="Protect citations",
+                check=lambda o: o.get("protected") == 2 and o.get("already") == 0
+                and "bibliography_unlocked" in o and not cc.controls(M.BIBLIOGRAPHY)[0]["lock_contents"])
+        lc.step("listed as protected", M._list_citations_impl, 1, 5, "nature",
+                check=lambda o: all(c.get("protected") for c in o["citations"]))
+        record = lc.record
+        first = M.citations()[0]
+        outcome = _type_into(first["start"])
+        record("typing into a protected citation is refused", M.citations()[0]["text"] == "1",
+               {"attempt": outcome, "text": M.citations()[0]["text"]})
+        lc.step("refreshed in APA while protected: new texts, formatted, still protected",
+                M._refresh_citations_impl, True, "apa", undo="Refresh citations",
+                check=lambda o: o["bibliography"]["entries"] == 2 and _italic_journal()
+                and [c["text"] for c in M.citations()] == ["(Ebi et al., 2021)", "(Burnstock, 2006)"]
+                and not _flag(*_span(M.citations()[0]), "superscript")
+                and all(c["lock_contents"] for c in cc.controls(M.fmt.CITE)))
+        lc.step("protected again: nothing to do", M._protect_citations_impl, True,
+                check=lambda o: o.get("protected") == 0 and o.get("already") == 2)
+        lc.step("unprotected", M._protect_citations_impl, False, undo="Protect citations",
+                check=lambda o: o.get("unprotected") == 2)
+        lc.step("close the document for protecting citations", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def style_change_steps(lc) -> None:
+    """The citation style changed: everything rendered in it, and Mendeley Cite's settings in the file."""
+    from ms_word_mcp.extensions.mendeley import formats as fmt
+
+    bib = str(F.BIB)
+    path = str(lc.test_folder() / "mendeley-style-change.docx")
+    import os
+
+    if os.path.exists(path):
+        os.remove(path)
+    other = lc.step("a saved document for changing the style", lc.documents._create_document_impl, None, path)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("two paragraphs and a heading", lc.text._insert_paragraphs_impl,
+                [{"text": t, "style": "Normal"} for t in ("Heat harms.", "Purines signal.", "References")],
+                None, None)
+        lc.step("a citation", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end", bib, False, [], False,
+                "biomedicine-and-pharmacotherapy", undo="Insert citation")
+        lc.step("another", M._insert_citation_impl, 2, ["Burnstock2006"], None, None, "end", bib, False, [],
+                False, "biomedicine-and-pharmacotherapy", undo="Insert citation")
+        lc.step("the bibliography", M._insert_bibliography_impl, 3, undo="Insert bibliography")
+        lc.step("unsaved changes refused without save", M._set_citation_style_impl, "apa", None, False,
+                check=lambda o: "unsaved changes" in o.get("error", ""))
+        lc.step("the style changed to APA, saving first", M._set_citation_style_impl, "apa", None, True,
+                check=lambda o: o.get("style") == "APA Style 7th edition" and o.get("format") == "author-date"
+                and "added" in o.get("settings", "") and o["bibliography"]["entries"] == 2)
+        lc.step("reopened, its citations in APA", M._list_citations_impl, 1, 5,
+                check=lambda o: [c["text"] for c in o["citations"]] == ["(Ebi et al., 2021)", "(Burnstock, 2006)"]
+                and o["style"].get("title") == "APA Style 7th edition" and o["style"]["source"] == "Mendeley Cite"
+                and "note" not in o)
+        lc.record("Mendeley Cite's settings in the file name APA",
+                  fmt.style(fmt.saved_settings(path)).get("id") == "https://www.zotero.org/styles/apa",
+                  fmt.style(fmt.saved_settings(path)))
+        lc.step("and back, the settings changed in place", M._set_citation_style_impl,
+                "biomedicine-and-pharmacotherapy", "en-US", False,
+                check=lambda o: o.get("format") == "numeric" and "now name it" in o.get("settings", "")
+                and [c["text"] for c in M.citations()] == ["[1]", "[2]"])
+        lc.step("close the document for changing the style", lc.documents._close_document_impl, False)
     finally:
         lc.call_document.reset(token)
 

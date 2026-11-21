@@ -15,6 +15,8 @@ the Word add-in of Mendeley Reference Manager.
 | `word_delete_citation` | Deletes a citation, its text with it; says which references are no longer cited (they leave the bibliography at the next refresh), and renumbers the rest with `renumber`. |
 | `word_insert_bibliography` | Inserts Mendeley Cite's bibliography in a paragraph of its own after a given one (a References heading), for the add-in to fill at its refresh. A document keeps one. |
 | `word_refresh_citations` | Does what Mendeley Cite's refresh (↻) does, without it: renders every citation in the document's style, renumbered and formatted, and writes the bibliography's entries, formatted and indented as the add-in writes them. A text of its own is kept. |
+| `word_set_citation_style` | Changes the document's citation style (and its language) as Mendeley Cite's Change citation style does: everything rendered in it, and the style written into Mendeley Cite's settings in the file (the document is saved, closed and opened again for that). |
+| `word_protect_citations` | Locks every citation's text, so typing into one is refused, or unlocks them. The bibliography is never locked. |
 | `word_upgrade_citations` | Turns citations in Mendeley's older formats into Mendeley Cite's own (v3), as Mendeley Cite would: its v1 and v2 citations, and Mendeley Desktop's fields (every version), exported bookmarks and bibliography. |
 
 How a citation is made:
@@ -97,6 +99,26 @@ what the add-in renders.
 and keeps what the style gives in `citeprocText`. A citation with its own
 text is never renumbered (`own_text: true` in the listing); taking it off
 (`own_text: ""`) brings the style's text back, renumbered.
+
+## Protecting citations, and changing the style
+
+`word_protect_citations` locks each citation's text (Word's LockContents):
+typing into one is refused ("the selection is locked"), as a reviewer's note
+inside a citation would be. These tools unlock a citation around what they
+change in it, formatting included (Word ignores formatting inside locked
+text without a word). Mendeley Cite's refresh updates protected citations,
+and unlocks those it updates, so protection is for a document being edited,
+and is applied again after a refresh. The bibliography is never locked:
+locked, it makes Mendeley Cite's refresh fail ("failed to sync"); the tool
+unlocks one it finds locked.
+
+`word_set_citation_style` writes the style where Mendeley Cite keeps it, its
+settings in the file (`MENDELEY_CITATIONS_STYLE`, `MENDELEY_CITATIONS_LOCALE_CODE`),
+adding the add-in's part to a file that has none; Word's scripting does not
+reach them, so the document is saved, closed, written and opened again. A
+style is named as the CSL repository names it ("nlm-citation-sequence" for
+Mendeley Cite's "NLM/Vancouver: Citing Medicine 2nd edition
+(citation-sequence)").
 
 ## The library on this computer
 
@@ -187,6 +209,8 @@ of 108 citations; `tests/live.py` repeats the extension's part on both platforms
 | A PubMed lookup on Windows without the root certificate of api.ncbi.nlm.nih.gov's chain in the machine's stores (GoDaddy TLS Root CA - R1, taken out for the test) | Python's own check fails ("unable to get issuer certificate"); through truststore, which has Windows verify the chain, the lookup works |
 | The same root, a Windows request having been made to that host since | Not put back in the store by that request: only truststore's way works until it is |
 | Citations and a bibliography written by the tool in Nature's style (superscript citations, italic journals, bold volumes), then the add-in's refresh in Nature | Citations and formatting unchanged; the journal names abbreviated where the tool's data had none, the add-in having filled `container-title-short` (from the library, and for a PubMed reference in no library too: "Psychiatry Res."); rendered again from that data, the tool predicts no change |
+| A document whose style word_set_citation_style set (NLM/Vancouver), its citations protected | The add-in's Citation Settings name that style; typing into a protected citation is refused; its refresh renumbers them and unlocks those it updates |
+| The same with the bibliography locked | The refresh fails ("failed to sync"), the bibliography left as it was |
 | A style changed in the pane, the document not saved since | The file still names the old style; the citations' text shows the new one |
 | A Desktop citation left in a footnote | The whole document refused ("citations in your footnotes"), until the document is reopened without it |
 

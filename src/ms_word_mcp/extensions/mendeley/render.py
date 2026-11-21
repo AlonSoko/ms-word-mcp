@@ -99,6 +99,20 @@ def style_name(style_id: str) -> str:
     return name
 
 
+def _repository_style(name: str) -> str:
+    """A style's CSL from the repository, independent or dependent, or Unavailable naming it."""
+    try:
+        return _cached(f"style-{name}.csl", STYLES.format(name))
+    except Unavailable as first:
+        try:
+            return _cached(f"style-{name}.csl", STYLES.format("dependent/" + name))
+        except Unavailable as second:
+            if "answered 404" in str(first) and "answered 404" in str(second):
+                raise Unavailable(f"'{name}' is not a style of the CSL repository (the name in "
+                                  "zotero.org/styles, as \"apa\" or \"nlm-citation-sequence\")") from second
+            raise
+
+
 def _parent(xml: str) -> str | None:
     root = ET.fromstring(xml)
     for link in root.iter(f"{CSL_NS}link"):
@@ -116,11 +130,7 @@ def style_xml(style_id: str | None = None, style_file: str | None = None) -> str
         with open(style_file, encoding="utf-8") as fh:
             xml = fh.read()
     elif style_id:
-        name = style_name(style_id)
-        try:
-            xml = _cached(f"style-{name}.csl", STYLES.format(name))
-        except Unavailable:
-            xml = _cached(f"style-{name}.csl", STYLES.format("dependent/" + name))
+        xml = _repository_style(style_name(style_id))
     else:
         raise Unavailable("the document names no citation style")
     parent = _parent(xml)
@@ -220,3 +230,20 @@ def render(citations: list[dict], style: str, lang: str = "en-US", bibliography:
     except Exception as exc:  # noqa: BLE001 - a JavaScript error inside citeproc-js
         raise Unavailable(f"citeproc-js could not render the citations ({exc})") from exc
     return out
+
+
+def style_info(style_id: str) -> dict:
+    """A repository style's own title, citation format and default locale (a
+    dependent style's, not its parent's), and the id Mendeley Cite gives it."""
+    name = style_name(style_id)
+    xml = _repository_style(name)
+    root = ET.fromstring(xml)
+    info = root.find(f"{CSL_NS}info")
+    title = (info.findtext(f"{CSL_NS}title") or name) if info is not None else name
+    cat = next((c.get("citation-format") for c in (info.iter(f"{CSL_NS}category") if info is not None else [])
+                if c.get("citation-format")), None)
+    if cat is None:
+        parent = _parent(xml)
+        cat = style_info(parent)["format"] if parent else "numeric"
+    return {"id": f"https://www.zotero.org/styles/{name}", "title": title, "format": cat,
+            "locale": root.get("default-locale") or "en-US"}

@@ -548,6 +548,8 @@ def citation_view(c: dict, expected: str | None) -> dict:
         out["format"] = c["format"]
     if (c["data"] or {}).get("manualOverride", {}).get("isManuallyOverridden"):
         out["own_text"] = True
+    if c.get("lock_contents"):
+        out["protected"] = True
     if c["data"] is None:
         out["problem"] = c.get("problem", "")
         if c.get("field", {}).get("desktop_ids"):
@@ -711,6 +713,23 @@ class RefreshCitationsInput(Input):
         "instead of the document's (Mendeley Cite's), or for a document that has none yet."))
     style_file: Trimmed | None = Field(None, description=(
         "Or a CSL style file's full path, as on a computer offline."))
+
+
+class ProtectCitationsInput(Input):
+    protect: bool = Field(True, description=(
+        "Lock every Mendeley citation's text, and the bibliography's, so typing into one is "
+        "refused (it can still be deleted or moved with what is around it); false unlocks them."))
+
+
+class SetCitationStyleInput(Input):
+    style: str = Field(..., min_length=1, max_length=300, description=(
+        "The style, by its name in the CSL repository (\"apa\", \"nature\", "
+        "\"vancouver\") or its URL: what Mendeley Cite's Change citation style offers."))
+    locale: str | None = Field(None, pattern=r"^[a-z]{2,3}(-[A-Z]{2})?$", description=(
+        "Its language (\"en-US\", \"de-DE\"); left out, the style's own."))
+    save: bool = Field(False, description=(
+        "Save the document's unsaved changes first; without it, a document with unsaved "
+        "changes is refused."))
 
 
 class UpgradeCitationsInput(Input):
@@ -1201,6 +1220,23 @@ def _format_runs(start: int, text: str, spans: list) -> None:
         _font(start + _u16(text[:a]), start + _u16(text[:b]), dict.fromkeys(flags, True))
 
 
+class _Unlocked:
+    """A control's contents unlocked for formatting, locked again after: Word
+    ignores formatting inside locked contents without a word (measured)."""
+
+    def __init__(self, start: int, locked: bool):
+        self.start, self.locked = start, locked
+
+    def __enter__(self):
+        if self.locked:
+            self.start = cc.update(self.start, lock_contents=False)[0]
+        return self
+
+    def __exit__(self, *exc):
+        if self.locked:
+            cc.update(self.start, lock_contents=True)
+
+
 def _indent(start: int, end: int, left: float, first: float) -> None:
     """The paragraphs from start to end indented `left` points, their first line by `first`."""
     doc = backend.word.document()
@@ -1259,7 +1295,8 @@ def settle(mine_id: str | None, eng: dict, renumber: bool) -> tuple[dict, int, i
         c["start"], c["end"] = cc.update(c["start"], tag=encode_tag(with_text(c["data"], text)),
                                          text=text)
         c["text"] = text
-        _format_runs(c["start"], text, texts[found.index(c)][1])
+        with _Unlocked(c["start"], c.get("lock_contents", False)):
+            _format_runs(c["start"], text, texts[found.index(c)][1])
     if todo:
         found = citations()
         mine = next((c for c in found if c["data"] and c["data"]["citationID"] == mine_id), None)
@@ -1473,6 +1510,16 @@ def write_bibliography(eng: dict, found: list[dict]) -> dict | None:
     meta = out.get("bibliography_meta") or {}
     text = "\r".join(t for t, _ in entries) or " "
     start, end = cc.update(boxes[0]["start"], text=text)
+    with _Unlocked(start, boxes[0]["lock_contents"]):
+        _layout_bibliography(start, end, entries, meta)
+    out = {"entries": len(entries), "index": boxes[0]["index"], "first": entries[0][0][:120] if entries else ""}
+    missing = unabbreviated(eng, cited)
+    if missing:
+        out["abbreviations"] = ABBREVIATIONS.format(refs="; ".join(missing))
+    return out
+
+
+def _layout_bibliography(start: int, end: int, entries: list, meta: dict) -> None:
     if meta.get("secondFieldAlign"):
         _indent(start, end, MARGIN_NUMBER, -MARGIN_NUMBER)
     elif meta.get("hangingindent"):
@@ -1485,11 +1532,6 @@ def write_bibliography(eng: dict, found: list[dict]) -> dict | None:
         for a, b, flags in spans:
             _font(at + _u16(entry_text[:a]), at + _u16(entry_text[:b]), dict.fromkeys(flags, True))
         at += _u16(entry_text) + 1
-    out = {"entries": len(entries), "index": boxes[0]["index"], "first": entries[0][0][:120] if entries else ""}
-    missing = unabbreviated(eng, cited)
-    if missing:
-        out["abbreviations"] = ABBREVIATIONS.format(refs="; ".join(missing))
-    return out
 
 
 def _refresh_citations_impl(bibliography, style=None, style_file=None):
@@ -1513,6 +1555,80 @@ def _refresh_citations_impl(bibliography, style=None, style_file=None):
                                "word_upgrade_citations first.")
     out["next"] = ("Mendeley Cite's own refresh gives the same; its settings in the file (the "
                    "bibliography's state) are its own to update.")
+    return out
+
+
+def _protect_citations_impl(protect):
+    boxes = [c for c in cc.controls(fmt.CITE) if fmt.tag_version(c["tag"]) not in (None, "bibliography")]
+    changed = 0
+    for c in sorted(boxes, key=lambda c: c["start"], reverse=True):
+        if c["lock_contents"] != protect:
+            cc.update(c["start"], lock_contents=protect)
+            changed += 1
+    out = {"success": True, "protected" if protect else "unprotected": changed,
+           "already": len(boxes) - changed}
+    # A locked bibliography stops Mendeley Cite's refresh ("failed to sync", measured): never locked here.
+    freed = 0
+    for b in cc.controls(BIBLIOGRAPHY):
+        if b["lock_contents"]:
+            cc.update(b["start"], lock_contents=False)
+            freed += 1
+    if freed:
+        out["bibliography_unlocked"] = ("The bibliography was locked, which makes Mendeley Cite's "
+                                        "refresh fail: it is unlocked.")
+    if protect:
+        out["note"] = ("Typing into a citation is refused now. These tools still update them; "
+                       "Mendeley Cite's refresh updates them too, and unlocks those it updates "
+                       "(measured), so protect again after it.")
+    return out
+
+
+def _set_citation_style_impl(style, locale, save):
+    from ...tools import documents as core_docs
+
+    path, saved = _document_file()
+    if path is None:
+        raise ValueError("The document has never been saved: Mendeley Cite keeps its style in the "
+                         "file. Save it first (word_save_document with save_as). Nothing was changed.")
+    if not path.lower().endswith((".docx", ".docm")):
+        raise ValueError(f"'{path}' is not a .docx: Mendeley Cite keeps its style in a .docx's "
+                         "settings. Nothing was changed.")
+    if not saved and not save:
+        raise ValueError("The document has unsaved changes: the style is written into its file, "
+                         "which means saving it, closing it and opening it again. Pass save=true. "
+                         "Nothing was changed.")
+    style_id = style if "/" in style else "https://www.zotero.org/styles/" + style
+    try:
+        info = engine.style_info(style_id)
+    except engine.Unavailable as exc:
+        raise ValueError(f"The style '{style}' cannot be had: {exc}. Nothing was changed.") from exc
+    if info["format"] == "note":
+        raise ValueError(f"{info['title']} is a footnote style, which Mendeley Cite does not take. "
+                         "Nothing was changed.")
+    lang = locale or info["locale"]
+    scanned = scan()
+    eng = engine_style({"locale": lang}, info["id"], None)
+    _, rewritten, _, found, _ = settle(None, eng, True)
+    bib = write_bibliography(eng, found)
+    # Mendeley Cite's settings live in the file, out of Word's scripting: saved,
+    # closed, written, opened again.
+    _core(core_docs._save_document_impl)()
+    _core(core_docs._close_document_impl)(False)
+    try:
+        done = fmt.set_add_in_settings(path, fmt.style_settings(info["id"], info["title"], info["format"], lang))
+    finally:
+        _core(core_docs._open_document_impl)(path, False, True)
+    out = {"success": True, "style": info["title"], "id": info["id"], "format": info["format"],
+           "locale": lang, "rewritten": rewritten,
+           "settings": ("Mendeley Cite's settings in the file now name it" if done == "changed" else
+                        "Mendeley Cite's settings were added to the file, naming it"),
+           "reopened": path}
+    if bib:
+        out["bibliography"] = bib
+    if scanned["style"].get("title") and scanned["style"]["title"] != info["title"]:
+        out["was"] = scanned["style"]["title"]
+    out["note"] = ("The document was saved, closed and opened again to write Mendeley Cite's "
+                   "settings, so Undo starts afresh.")
     return out
 
 
@@ -1565,7 +1681,8 @@ def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
 
 for _impl in (_list_citations_impl, _find_references_impl, _insert_citation_impl,
               _set_citation_impl, _delete_citation_impl, _insert_bibliography_impl,
-              _refresh_citations_impl, _upgrade_citations_impl):
+              _refresh_citations_impl, _protect_citations_impl, _set_citation_style_impl,
+              _upgrade_citations_impl):
     mac_impl(_impl)(_impl)  # one body: the core's helpers choose COM or the bridge
 del _impl
 
@@ -1633,6 +1750,28 @@ def register(mcp) -> None:
         p = params
         return await call(_refresh_citations_impl, p.bibliography, p.style, p.style_file,
                           undo="Refresh citations")
+
+    @mcp.tool(name="word_set_citation_style", annotations=annotations("Change the citation style", WRITES))
+    async def word_set_citation_style(params: SetCitationStyleInput) -> str:
+        """Change the document's citation style (and its language), as Mendeley
+        Cite's Change citation style does: every citation and the bibliography
+        rendered in it, and the style written where Mendeley Cite keeps it, its
+        settings in the file. That means saving the document, closing it and
+        opening it again (`save` for one with unsaved changes). On the Mac this
+        goes through ms-word-mcp's VBA bridge."""
+        p = params
+        return await call(_set_citation_style_impl, p.style, p.locale, p.save, undo="Change citation style")
+
+    @mcp.tool(name="word_protect_citations", annotations=annotations("Protect citations", WRITES))
+    async def word_protect_citations(params: ProtectCitationsInput) -> str:
+        """Lock the text of every Mendeley Cite citation, so that typing into one
+        (a reviewer's note inside "[136]") is refused while the document around
+        them stays editable; or unlock them. These tools still update them.
+        Mendeley Cite's refresh updates them too and unlocks those it updates,
+        so protect again after it. The bibliography is never locked: a locked
+        one makes Mendeley Cite's refresh fail. On the Mac this goes through
+        ms-word-mcp's VBA bridge."""
+        return await call(_protect_citations_impl, params.protect, undo="Protect citations")
 
     @mcp.tool(name="word_insert_bibliography",
               annotations=annotations("Insert the bibliography", WRITES))
