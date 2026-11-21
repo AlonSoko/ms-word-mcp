@@ -249,7 +249,8 @@ def get_app_info():
             "active_document": docs[0].full_name if docs else None,
             "target_document": word.target_full_name,
             "started_by_server": word.launched_by_us,
-            "vba_bridge": documents.vba_bridge_state(word)}
+            "vba_bridge": documents.vba_bridge_state(word),
+            "extensions": documents.extensions_state()}
 
 
 @mac_impl(documents._list_documents_impl)

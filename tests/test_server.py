@@ -168,6 +168,7 @@ def test_catalog_mode_is_the_default(mode, expected):
 
 def test_the_docs_name_every_tool():
     env = dict(os.environ, WORD_TOOL_MODE="full", PYTHONPATH=str(ROOT / "src"))
+    env.pop("WORD_EXTENSIONS", None)  # the core's tools; each extension documents its own
     script = (
         "import asyncio\n"
         "from ms_word_mcp.server import mcp\n"

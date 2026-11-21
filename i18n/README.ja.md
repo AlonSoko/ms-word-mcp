@@ -212,6 +212,7 @@ Windows では、対象が Word のアクティブな文書のとき、1 回の�
 | `WORD_ALLOW_ACTIVE_FIELDS` | `off` | 文書の外に手を伸ばすフィールドを許可します（INCLUDETEXT、INCLUDEPICTURE、INCLUDE、LINK、IMPORT、RD、EMBED、DATABASE、DDE、DDEAUTO、MACROBUTTON、PRINT、ASK、FILLIN）。オフのときは `word_insert_field` が拒否し、`word_update_fields` は文書にあるものをそのままにします。オンにすると Word 自身のダイアログで確認されることがあり、ツールは答えるまで待ちます。 |
 | `WORD_ALLOW_NETWORK_PATHS` | `off` | ネットワークパス（`\\server\share\...`）のファイルを許可します。オフのときは拒否します。そこへ保存すると文書がそのサーバーに送られ、ファイルの有無を確かめるだけでも資格情報を使って接続するためです。 |
 | `WORD_VBA_BRIDGE` | `on` | サーバーの VBA ブリッジを Word に読み込みます。段落の読み取りと検索・置換を 1 回の呼び出しで行うマクロと、Mac ではコメントの返信と解決済みの状態を扱うマクロです。オフのときは従来どおり（より遅く）読み、Mac ではコメントへの返信と解決を拒否します。[VBA ブリッジ](#vba-ブリッジ)を参照してください。 |
+| `WORD_EXTENSIONS` | off | サードパーティの Word アドイン用の拡張機能を名前（`mendeley`）、カンマ区切り、または `all` で読み込みます。既定はオフです。[docs/EXTENSIONS.md](../docs/EXTENSIONS.md) を参照してください。 |
 | `WORD_MAC_FILES_DIR` | 文書のフォルダー | macOS: ページ画像の元になる PDF を Word が一時的に書き出す場所。既定は文書のフォルダーで、未保存の文書では Word 自身のフォルダーです。 |
 
 サーバーの `env` に設定します。

@@ -16,6 +16,13 @@ SAVE_FORMATS = {".docx": 16, ".docm": 13, ".dotx": 14, ".doc": 0, ".rtf": 6,
                 ".txt": 2, ".pdf": 17, ".odt": 23, ".htm": 8, ".html": 8}
 
 
+def extensions_state() -> dict:
+    """Which extensions for third-party add-ins are on (extensions/__init__.py)."""
+    from .. import extensions
+
+    return extensions.state()
+
+
 def vba_bridge_state(word) -> str:
     """Whether the VBA bridge (backend/bridge.py) works in this Word."""
     vba = getattr(word, "vba", None)
@@ -58,6 +65,7 @@ def _get_app_info_impl():
         "target_document": word.target_full_name,
         "started_by_server": word.launched_by_us,
         "vba_bridge": vba_bridge_state(word),
+        "extensions": extensions_state(),
     }
 
 
