@@ -48,6 +48,7 @@ from . import formats as fmt
 from . import online as web
 from . import markup
 from . import render as engine
+from . import webapi
 
 NAME = "mendeley"
 ADD_IN = "Mendeley Cite (Mendeley Reference Manager's Word add-in)"
@@ -463,14 +464,35 @@ def _kind(spec: str) -> tuple[str, str]:
     return "other", s
 
 
+def library_items(group: str | None) -> list[dict]:
+    """The Mendeley library's references (a group's, named or by id) as itemData."""
+    try:
+        gid = webapi.find_group(group)["id"] if group else None
+        return [webapi.to_item(d) for d in webapi.documents(gid)]
+    except webapi.NotSignedIn as exc:
+        raise ValueError(f"{exc} Nothing was changed.") from exc
+    except webapi.ApiError as exc:
+        raise ValueError(f"The Mendeley library cannot be read: {exc}. Nothing was changed.") from exc
+
+
+def in_library(spec: str, items: list[dict]) -> dict | None:
+    kind, value = _kind(spec)
+    for item in items:
+        if (item.get("id") == spec.strip() or (kind == "doi" and norm_doi(item.get("DOI", "")) == value)
+                or (kind == "pmid" and str(item.get("PMID", "")) == value)
+                or (kind == "other" and norm_title(item.get("title", "")) == norm_title(spec))):
+            return item
+    return None
+
+
 def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
-            online: bool = False) -> tuple[list[dict], list[str]]:
+            online: bool = False, library: bool = False, group: str | None = None) -> tuple[list[dict], list[str]]:
     """The itemData for each reference named: one cited in the document as it is
     there, else one of the BibTeX file with its library id. Notes say where a
     new one's id came from."""
     by_doi = {norm_doi(i["DOI"]): i for i in doc_items.values() if i.get("DOI")}
     by_pmid = {str(i["PMID"]): i for i in doc_items.values() if i.get("PMID")}
-    bib = None
+    bib, lib_items = None, None
     items, notes, missing, unreachable = [], [], [], []
     for spec in specs:
         kind, value = _kind(spec)
@@ -502,6 +524,14 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
                 found = item
                 if library_note() and library_note() not in notes:
                     notes.append(library_note())
+        if found is None and (library or group):
+            if lib_items is None:
+                lib_items = library_items(group)
+            found = in_library(spec, lib_items)
+            if found is not None:
+                found = dict(found)
+                notes.append(f"{label(found)}: from the Mendeley {'group ' + group if group else 'library'}, "
+                             f"id {found['id']}.")
         if found is None and online and kind in ("pmid", "doi"):
             try:
                 item, source = web.fetch(kind, value)
@@ -524,7 +554,7 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
             items.append(found)
     if missing:
         where = "the document" + (" or the BibTeX file" if bib_file else "") + (
-            " or online" if online else "")
+            " or the Mendeley library" if (library or group) else "") + (" or online" if online else "")
         hint = []
         if not bib_file:
             hint.append("`bib_file` (a BibTeX file exported from Mendeley Reference Manager)")
@@ -584,6 +614,12 @@ class FindReferencesInput(Input):
     limit: int = Field(20, ge=1, le=100)
     online: bool = Field(False, description=(
         "A PMID or DOI found nowhere else: look it up on PubMed or doi.org."))
+    library: bool = Field(False, description=(
+        "Look a reference not yet cited up in the Mendeley library online (word_mendeley_sign_in "
+        "first), by its id, DOI, PMID or title."))
+    group: str | None = Field(None, min_length=1, max_length=200, description=(
+        "Or in a Mendeley group's library, by its name or id (word_list_mendeley_groups)."))
+
 
 
 class InsertCitationInput(Input):
@@ -617,6 +653,12 @@ class InsertCitationInput(Input):
         "instead of the document's (Mendeley Cite's), or for a document that has none yet."))
     style_file: Trimmed | None = Field(None, description=(
         "Or a CSL style file's full path, as on a computer offline."))
+
+    library: bool = Field(False, description=(
+        "Look a reference not yet cited up in the Mendeley library online (word_mendeley_sign_in "
+        "first), by its id, DOI, PMID or title."))
+    group: str | None = Field(None, min_length=1, max_length=200, description=(
+        "Or in a Mendeley group's library, by its name or id (word_list_mendeley_groups)."))
 
     @model_validator(mode="after")
     def _one_place(self):
@@ -673,6 +715,12 @@ class SetCitationInput(Input):
         "instead of the document's (Mendeley Cite's), or for a document that has none yet."))
     style_file: Trimmed | None = Field(None, description=(
         "Or a CSL style file's full path, as on a computer offline."))
+
+    library: bool = Field(False, description=(
+        "Look a reference not yet cited up in the Mendeley library online (word_mendeley_sign_in "
+        "first), by its id, DOI, PMID or title."))
+    group: str | None = Field(None, min_length=1, max_length=200, description=(
+        "Or in a Mendeley group's library, by its name or id (word_list_mendeley_groups)."))
 
     @model_validator(mode="after")
     def _something(self):
@@ -1138,8 +1186,22 @@ def _list_citations_impl(start, limit, style=None, style_file=None):
     return listing(found["citations"], start, limit, has_bibliography(), found, eng, why)
 
 
-def _find_references_impl(query, bib_file, limit, online=False):
+def _find_references_impl(query, bib_file, limit, online=False, library=False, group=None):
     out = find_answer(citations(), query, bib_file, limit)
+    if library or group:
+        words = query.strip().lower().split()
+        kind, value = _kind(query)
+        known = {r["id"] for r in out["references"] if r.get("id")}
+        for item in library_items(group):
+            hay = " ".join([item.get("title", ""), item.get("container-title", ""), str(item.get("DOI", "")),
+                            str(item.get("PMID", "")), str(year_of(item) or ""),
+                            " ".join(a.get("family", "") + " " + a.get("given", "") for a in item.get("author", []))]).lower()
+            hit = (in_library(query, [item]) is not None) or all(w in hay for w in words)
+            if hit and item["id"] not in known:
+                out["references"].append({**summary(item), "cited": 0, "source": "group " + group if group else "library"})
+                known.add(item["id"])
+        out["count"] = len(out["references"])
+        out["references"] = out["references"][:limit]
     kind, value = _kind(query)
     if online and not out["count"] and kind in ("pmid", "doi"):
         try:
@@ -1316,11 +1378,11 @@ def _notes_for(out: dict, style: dict, eng: dict, formatted: bool) -> dict:
 
 
 def _insert_citation_impl(index, references, after, before, position, bib_file, renumber,
-                          details, online=False, style=None, style_file=None):
+                          details, online=False, style=None, style_file=None, library=False, group=None):
     scanned = scan()
     doc_style, found = scanned["style"], scanned["citations"]
     eng = engine_style(doc_style, style, style_file)
-    items, notes = resolve(references, document_items(found), bib_file, online)
+    items, notes = resolve(references, document_items(found), bib_file, online, library, group)
     data = new_citation(items, PENDING)
     entries = data["citationItems"]
     for d in details:
@@ -1338,7 +1400,7 @@ def _insert_citation_impl(index, references, after, before, position, bib_file, 
 
 
 def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_text, online=False,
-                       style=None, style_file=None):
+                       style=None, style_file=None, library=False, group=None):
     import copy
 
     scanned = scan()
@@ -1357,7 +1419,7 @@ def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_t
     for spec in remove:
         removed.append(label(entries.pop(find_in(entries, spec))["itemData"]))
     if add:
-        new, notes = resolve(add, document_items(found), bib_file, online)
+        new, notes = resolve(add, document_items(found), bib_file, online, library, group)
         for item in new:
             if any(e["id"] == item["id"] for e in entries):
                 notes.append(f"{label(item)} is already in this citation.")
@@ -1609,6 +1671,28 @@ def _set_citation_style_impl(style, locale, save):
     return out
 
 
+def _mendeley_sign_in_impl():
+    try:
+        webapi.sign_in()
+        me, _ = webapi.get("/profiles/me", accept="application/vnd.mendeley-profiles.1+json")
+    except (webapi.NotSignedIn, webapi.ApiError) as exc:
+        raise ValueError(str(exc)) from exc
+    return {"success": True, "signed_in_as": me.get("display_name"),
+            "note": "The tools read the Mendeley library with `library: true` (a group's with `group`)."}
+
+
+def _list_mendeley_groups_impl():
+    try:
+        found = webapi.groups()
+    except (webapi.NotSignedIn, webapi.ApiError) as exc:
+        raise ValueError(str(exc)) from exc
+    out = {"success": True, "groups": [{"name": g.get("name"), "id": g.get("id"), "role": g.get("role"),
+                                         "access": g.get("access_level")} for g in found]}
+    if not found:
+        out["note"] = "The signed-in account belongs to no Mendeley group."
+    return out
+
+
 def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
     found = scan()
     done = {"upgraded": 0, "converted": 0, "bookmarks": 0, "bibliographies": 0,
@@ -1659,7 +1743,7 @@ def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
 for _impl in (_list_citations_impl, _find_references_impl, _insert_citation_impl,
               _set_citation_impl, _delete_citation_impl, _insert_bibliography_impl,
               _refresh_citations_impl, _protect_citations_impl, _set_citation_style_impl,
-              _upgrade_citations_impl):
+              _mendeley_sign_in_impl, _list_mendeley_groups_impl, _upgrade_citations_impl):
     mac_impl(_impl)(_impl)  # one body: the core's helpers choose COM or the bridge
 del _impl
 
@@ -1686,7 +1770,7 @@ def register(mcp) -> None:
         year, DOI or PMID. Each one found has the id (or BibTeX key) that
         word_insert_citation takes, and how often the document cites it."""
         p = params
-        return await call(_find_references_impl, p.query, p.bib_file, p.limit, p.online)
+        return await call(_find_references_impl, p.query, p.bib_file, p.limit, p.online, p.library, p.group)
 
     @mcp.tool(name="word_upgrade_citations",
               annotations=annotations("Upgrade older citations", WRITES))
@@ -1739,6 +1823,21 @@ def register(mcp) -> None:
         p = params
         return await call(_set_citation_style_impl, p.style, p.locale, p.save, undo="Change citation style")
 
+    @mcp.tool(name="word_mendeley_sign_in", annotations=annotations("Sign in to Mendeley", WRITES))
+    async def word_mendeley_sign_in(params: Input) -> str:
+        """Sign in to Mendeley, so that the tools read the library online
+        (`library`, `group`): the browser opens Mendeley's page, the user
+        approves, and the token is kept on this computer, readable by the
+        user only, renewed as it expires. Needs an app registered at
+        dev.mendeley.com (its id and secret in ~/.config/ms-word-mcp/mendeley-app.json)."""
+        return await call(_mendeley_sign_in_impl)
+
+    @mcp.tool(name="word_list_mendeley_groups", annotations=annotations("List Mendeley groups", READ_ONLY))
+    async def word_list_mendeley_groups(params: Input) -> str:
+        """The Mendeley groups the signed-in user belongs to: their names and ids,
+        for `group` in word_find_references, word_insert_citation and word_set_citation."""
+        return await call(_list_mendeley_groups_impl)
+
     @mcp.tool(name="word_protect_citations", annotations=annotations("Protect citations", WRITES))
     async def word_protect_citations(params: ProtectCitationsInput) -> str:
         """Lock the text of every Mendeley Cite citation, so that typing into one
@@ -1772,7 +1871,7 @@ def register(mcp) -> None:
         p = params
         return await call(_insert_citation_impl, p.index, p.references, p.after, p.before,
                           p.position, p.bib_file, p.renumber, p.details, p.online, p.style,
-                          p.style_file, undo="Insert citation")
+                          p.style_file, p.library, p.group, undo="Insert citation")
 
     @mcp.tool(name="word_set_citation", annotations=annotations("Change a citation", WRITES))
     async def word_set_citation(params: SetCitationInput) -> str:
@@ -1785,5 +1884,5 @@ def register(mcp) -> None:
         ms-word-mcp's VBA bridge."""
         p = params
         return await call(_set_citation_impl, p.citation, p.add, p.remove, p.details, p.bib_file,
-                          p.renumber, p.own_text, p.online, p.style, p.style_file,
-                          undo="Change citation")
+                          p.renumber, p.own_text, p.online, p.style, p.style_file, p.library,
+                          p.group, undo="Change citation")

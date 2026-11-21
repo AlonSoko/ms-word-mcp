@@ -277,3 +277,36 @@ def test_journal_names_looked_up_as_mendeley_cite_looks_them_up():
     assert R.abbreviated({"container-title": "British Journal of Pharmacology"}, table)["container-title-short"] == "Br. J. Pharmacol."
     assert R.abbreviated({"container-title": "The Lancet", "container-title-short": "Lancet"}, table)["container-title-short"] == ""
 
+
+
+def test_a_library_document_as_mendeley_cite_cites_it(monkeypatch):
+    from ms_word_mcp.extensions.mendeley import render, webapi
+
+    monkeypatch.setattr(render, "abbreviations", lambda: {"british journal of pharmacology": "Br. J. Pharmacol."})
+    doc = {"id": "e37436cf-99fd-3796-b305-be73c529ba0c", "type": "journal", "title": "Purinergic signalling",
+           "authors": [{"first_name": "Geoffrey", "last_name": "Burnstock"},
+                       {"first_name": "Ludwig", "last_name": "van Beethoven"},
+                       {"first_name": "Jean de", "last_name": "La Fontaine"}],
+           "source": "British Journal of Pharmacology", "year": 2006, "month": 1, "pages": "172-181", "volume": "147",
+           "identifiers": {"doi": "10.1038/sj.bjp.0706429", "pmid": "16402102"}, "websites": ["https://x.org/a"],
+           "city": "London", "country": "UK", "issue": ""}
+    item = webapi.to_item(doc)
+    assert (item["type"], item["container-title-short"], item["issued"], item["page"], item["publisher-place"]) == (
+        "article-journal", "Br. J. Pharmacol.", {"date-parts": [[2006, 1]]}, "172-181", "London, UK")
+    assert (item["DOI"], item["PMID"], item["URL"]) == ("10.1038/sj.bjp.0706429", "16402102", "https://x.org/a")
+    assert "issue" not in item  # the empty left out, as the add-in leaves it
+    assert item["author"][1] == {"family": "Beethoven", "given": "Ludwig", "parse-names": False,
+                                 "dropping-particle": "", "non-dropping-particle": "van"}
+    assert item["author"][2]["dropping-particle"] == "de" and item["author"][2]["given"] == "Jean"
+    book = webapi.to_item({"id": "b", "type": "book", "title": "T", "pages": "300", "type_": None})
+    assert book["number-of-pages"] == "300" and "page" not in book
+
+
+def test_a_reference_found_in_the_library(monkeypatch):
+    items = [{"id": "lib-1", "title": "Purinergic signalling", "DOI": "10.1038/sj.bjp.0706429", "PMID": "16402102"}]
+    monkeypatch.setattr(M, "library_items", lambda group: items)
+    got, notes = M.resolve(["10.1038/SJ.BJP.0706429"], {}, None, library=True)
+    assert got[0]["id"] == "lib-1" and "from the Mendeley library" in notes[0]
+    assert M.resolve(["purinergic signalling"], {}, None, library=True)[0][0]["id"] == "lib-1"
+    with pytest.raises(ValueError, match="or the Mendeley library"):
+        M.resolve(["Nobody2030"], {}, None, library=True)

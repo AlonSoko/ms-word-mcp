@@ -214,3 +214,26 @@ of 108 citations; `tests/live.py` repeats the extension's part on both platforms
 | A style changed in the pane, the document not saved since | The file still names the old style; the citations' text shows the new one |
 | A Desktop citation left in a footnote | The whole document refused ("citations in your footnotes"), until the document is reopened without it |
 
+## The online library and groups
+
+`word_mendeley_sign_in` signs in to Mendeley (OAuth 2, in the browser), so that
+`word_find_references`, `word_insert_citation` and `word_set_citation` look
+references up in the library online with `library: true`, or in a group's
+library with `group` (its name or id, from `word_list_mendeley_groups`), by id,
+DOI, PMID or title.
+
+It needs an app registered at https://dev.mendeley.com/myapps.html with the
+redirect URL `http://localhost:8642/mendeley/callback`; its id and secret go in
+`~/.config/ms-word-mcp/mendeley-app.json` (`{"client_id": ..., "client_secret": ...}`)
+or in `WORD_MENDELEY_CLIENT_ID` and `WORD_MENDELEY_CLIENT_SECRET`. The token is
+kept in `~/.config/ms-word-mcp/mendeley-token.json`, readable by the user only;
+it lasts an hour and is renewed with its refresh token.
+
+A document becomes a citation's itemData exactly as Mendeley Cite makes it
+(its mapping, read in its code): the same CSL types, name particles split off
+("van" before a family name, "de" after a given one), page or number of pages
+by type, the journal's abbreviation from its list, empty fields left out. The
+ids are the library's, so the add-in's refresh finds the same references.
+
+Measured: Mendeley's API sits behind Cloudflare, which refuses Python's default
+client name (error 1010); the tool names itself.

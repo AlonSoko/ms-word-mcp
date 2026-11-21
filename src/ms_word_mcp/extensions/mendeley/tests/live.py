@@ -19,6 +19,7 @@ def run(lc) -> None:
     edit_steps(lc)
     lifecycle_steps(lc)
     online_steps(lc)
+    library_steps(lc)
     refresh_steps(lc)
     protect_steps(lc)
     style_change_steps(lc)
@@ -465,5 +466,41 @@ def format_steps(lc) -> None:
         lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
              check=lambda o: o.get("page") == 1)
         lc.step("close the document of every format", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def library_steps(lc):
+    """The online library: only when signed in (word_mendeley_sign_in), else said."""
+    from ms_word_mcp.extensions.mendeley import webapi
+
+    try:
+        webapi.access_token()
+    except webapi.NotSignedIn as exc:
+        print(f"SKIPPED library steps: {exc}")
+        return
+    lc.step("the Mendeley groups", M._list_mendeley_groups_impl, check=lambda o: "groups" in o)
+    other = lc.step("a document for citing from the library", lc.documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("two paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": "Purinergic signalling matters.", "style": "Normal"},
+                 {"text": "Heat harms health.", "style": "Normal"}], None, None)
+        lc.step("found in the library", M._find_references_impl, "Burnstock purinergic", None, 5, False, True,
+                check=lambda o: any(r.get("source") == "library" for r in o["references"]))
+        lc.step("cited by its DOI from the library", M._insert_citation_impl, 1, ["10.1038/sj.bjp.0706429"],
+                None, None, "end", None, True, [], False, "nature", None, True, undo="Insert citation",
+                check=lambda o: o["text"] == "1" and "from the Mendeley library" in o["notes"][0])
+        lc.step("cited by its title from the library", M._insert_citation_impl, 2,
+                ["Heat Extremes, Public Health Impacts, and Adaptation Policy in Germany"],
+                None, None, "end", None, True, [], False, "nature", None, True, undo="Insert citation",
+                check=lambda o: o["text"] == "2")
+        shorts = [e["itemData"].get("container-title-short") for c in M.citations() for e in c["data"]["citationItems"]]
+        lc.record("abbreviated as Mendeley Cite abbreviates",
+                  shorts == ["Br. J. Pharmacol.", "Int. J. Environ. Res. Public Health"], shorts)
+        lc.step("an unknown group refused", M._find_references_impl, "x", None, 5, False, False, "No Such Group",
+                check=lambda o: "No Mendeley group" in o.get("error", ""))
     finally:
         lc.call_document.reset(token)
