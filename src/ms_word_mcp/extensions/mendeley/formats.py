@@ -262,3 +262,70 @@ def style(settings: dict) -> dict | None:
     if desktop:
         return {"source": "Mendeley Desktop", "id": desktop}
     return None
+
+
+# -- the document's citation style ------------------------------------------------------------
+
+#: How numbers read when nothing says otherwise (Mendeley Cite's numeric styles mostly).
+NUMERIC = {"format": "numeric", "open": "[", "close": "]", "separator": ","}
+
+_NUMBERS = re.compile(r"^\s*([\[(]?)\s*(\d+(?:\s*[,;–-]\s*\d+)*)\s*([\])]?)\s*$")
+_AUTHOR_YEAR = re.compile(r"\([^()]*\D(1[5-9]|20)\d{2}[a-z]?\b[^()]*\)")
+
+
+def infer_style(texts: list[str]) -> dict | None:
+    """The style the citations' own text shows, by most of them: numeric
+    with its brackets and separator ([7,8], (7, 8), 7,8), or author-date
+    ((Smith, 2021)). None when they show neither."""
+    numeric: dict[tuple, int] = {}
+    author_date = 0
+    for t in texts:
+        m = _NUMBERS.match(t or "")
+        if m and (m.group(1) or m.group(3) or m.group(2)):
+            sep = re.search(r"\d(\s*[,;]\s*)\d", m.group(2))
+            form = (m.group(1), m.group(3), sep.group(1) if sep else None)
+            numeric[form] = numeric.get(form, 0) + 1
+        elif _AUTHOR_YEAR.search(t or ""):
+            author_date += 1
+    total = sum(numeric.values())
+    if not total and not author_date:
+        return None
+    if author_date > total:
+        return {"format": "author-date"}
+    seps = {}
+    for (o, c, sep), n in numeric.items():
+        if sep is not None:
+            seps[sep] = seps.get(sep, 0) + n
+    brackets: dict[tuple, int] = {}
+    for (o, c, _), n in numeric.items():
+        brackets[(o, c)] = brackets.get((o, c), 0) + n
+    o, c = max(brackets, key=brackets.get)
+    return {"format": "numeric", "open": o, "close": c,
+            "separator": max(seps, key=seps.get) if seps else ","}
+
+
+def document_style(settings: dict | None, texts: list[str]) -> dict:
+    """The document's citation style: what the saved file names (Mendeley
+    Cite's style, else Mendeley Desktop's), with the form its numbers take
+    read from the citations' text; or, without a file, what the text shows."""
+    named = style(settings) if settings else None
+    seen = infer_style(texts)
+    out: dict = {}
+    if named:
+        out["source"] = named["source"]
+        out.update({k: named[k] for k in ("title", "id") if named.get(k)})
+        if named.get("format"):
+            out["format"] = named["format"]
+    if "format" not in out:
+        out["format"] = seen["format"] if seen else "numeric"
+        out["format_from"] = "the citations' text" if seen else "nothing: numeric assumed"
+    if out["format"] == "numeric":
+        form = seen if seen and seen["format"] == "numeric" else NUMERIC
+        out.update({k: form[k] for k in ("open", "close", "separator")})
+    if seen and seen["format"] != out["format"]:
+        out["mismatch"] = (f"The citations read as {seen['format']}, but the style is "
+                           f"{out['format']}: Mendeley Cite's refresh will rewrite them.")
+    if not named:
+        out["source"] = "the citations' text" if seen else "none found"
+    return out
+

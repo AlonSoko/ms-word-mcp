@@ -76,3 +76,10 @@ def test_the_extension_declares_what_extensions_need():
     from ms_word_mcp import extensions
 
     assert all(hasattr(M, n) for n in extensions.REQUIRED) and M.NAME == "mendeley"
+
+
+def test_numbers_take_the_styles_form():
+    paren = {"format": "numeric", "open": "(", "close": ")", "separator": ", "}
+    assert M.numbers_text([8, 7, 21, 22, 23], paren) == "(7, 8, 21–23)"
+    bare = {"format": "numeric", "open": "", "close": "", "separator": ","}
+    assert M.numbers_text([3, 1], bare) == "1,3"

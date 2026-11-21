@@ -75,9 +75,11 @@ decode_tag = fmt.decode_v3
 encode_tag = fmt.encode_v3
 
 
-def numbers_text(numbers: list[int]) -> str:
+def numbers_text(numbers: list[int], style: dict | None = None) -> str:
     """[7,8], [21–25], [45,50–52]: three or more in a row are a range with an
-    en dash, two are not (as the thesis's citations read)."""
+    en dash, two are not (as the thesis's citations read), in the brackets
+    and with the separator of the document's style ("(7, 8)", "7,8")."""
+    style = style or fmt.NUMERIC
     nums = sorted(set(numbers))
     parts, i = [], 0
     while i < len(nums):
@@ -89,7 +91,7 @@ def numbers_text(numbers: list[int]) -> str:
         else:
             parts.extend(str(n) for n in nums[i:j + 1])
         i = j + 1
-    return "[" + ",".join(parts) + "]"
+    return style["open"] + style["separator"].join(parts) + style["close"]
 
 
 def numbering(citations: list[dict]) -> list[list[int]]:
@@ -406,7 +408,7 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None) 
     return unique, notes
 
 
-def citation_view(c: dict, expected: list[int] | None) -> dict:
+def citation_view(c: dict, expected: list[int] | None, style: dict | None = None) -> dict:
     out = {"nth": c["number"], "index": c["index"], "text": c["text"]}
     if c.get("version") != "v3":
         out["format"] = c["format"]
@@ -418,8 +420,9 @@ def citation_view(c: dict, expected: list[int] | None) -> dict:
     out["references"] = [summary(it["itemData"]) for it in c["data"]["citationItems"]]
     # A Desktop citation's text is in its own style's form ("1", "(Smith, 2001)"):
     # what Mendeley Cite will show is only known for its own citations.
-    if c.get("source") == "control" and expected and numbers_text(expected) != c["text"]:
-        out["after_refresh"] = numbers_text(expected)
+    numeric = (style or fmt.NUMERIC)["format"] == "numeric"
+    if numeric and c.get("source") == "control" and expected and numbers_text(expected, style) != c["text"]:
+        out["after_refresh"] = numbers_text(expected, style)
     return out
 
 
@@ -509,10 +512,18 @@ def formats_seen(cites: list[dict], found: dict) -> dict[str, int]:
 def listing(cites: list[dict], start: int, limit: int, bibliography: bool,
             found: dict | None = None) -> dict:
     found = found or {}
+    style = found.get("style") or dict(fmt.NUMERIC)
     expected = numbering(cites)
-    shown = [citation_view(c, e) for c, e in zip(cites, expected) if start <= c["number"] < start + limit]
+    shown = [citation_view(c, e, style) for c, e in zip(cites, expected)
+             if start <= c["number"] < start + limit]
     out = {"success": True, "count": len(cites), "references": len(document_items(cites)),
-           "bibliography": bibliography or bool(found.get("bibliographies")), "citations": shown}
+           "bibliography": bibliography or bool(found.get("bibliographies")), "style": style,
+           "citations": shown}
+    if found.get("settings", {}) and found["settings"].get("note"):
+        out["style_note"] = found["settings"]["note"]
+    if style["format"] != "numeric":
+        out["numbers"] = (f"A {style['format']} style: Mendeley Cite writes each citation's text "
+                          "itself, so no number or text is predicted here.")
     seen = formats_seen(cites, found)
     if set(seen) - {"Mendeley Cite v3"}:
         out["formats"] = seen
@@ -523,7 +534,8 @@ def listing(cites: list[dict], start: int, limit: int, bibliography: bool,
     if found.get("in_notes"):
         out["in_notes"] = IN_NOTES.format(n=found["in_notes"]) + " They are not listed."
     stale = sum(1 for c, e in zip(cites, expected)
-                if c.get("source") == "control" and c["data"] and numbers_text(e) != c["text"])
+                if style["format"] == "numeric" and c.get("source") == "control" and c["data"]
+                and numbers_text(e, style) != c["text"])
     if stale:
         out["note"] = (f"{stale} citation(s) show other numbers than Mendeley Cite's refresh will "
                        "give them (`after_refresh`). " + REFRESH)
@@ -768,9 +780,8 @@ def scan() -> dict:
     fields = _fields()
     marks = _bookmarks()
     settings, why = None, None
-    if (any(fmt.tag_version(c["tag"]) not in ("v3", "bibliography") for c in controls)
-            or marks or fields):
-        settings, why = _settings()  # v1's data, the bookmarks' codes, Desktop's style
+    if controls or marks or fields:
+        settings, why = _settings()  # the style; v1's data, the bookmarks' codes
     saved = fmt.saved_citations(settings) if settings else None
 
     out, bibliographies, notes = [], [], []
@@ -843,7 +854,10 @@ def scan() -> dict:
     out.sort(key=lambda c: c["start"])
     for n, c in enumerate(out, 1):
         c["number"] = n
+    style = fmt.document_style(settings, [c["text"] for c in out
+                                          if c.get("source") == "control" and c["data"]])
     return {"citations": out, "bibliographies": bibliographies, "in_notes": len(notes), "notes": notes,
+            "style": style,
             "settings": settings, "why": why, "ids": ids}
 
 
@@ -865,18 +879,24 @@ def _find_references_impl(query, bib_file, limit):
 
 
 def _insert_citation_impl(index, references, after, before, position, bib_file, renumber):
-    found = citations()
+    scanned = scan()
+    style, found = scanned["style"], scanned["citations"]
     items, notes = resolve(references, document_items(found), bib_file)
+    numeric = style["format"] == "numeric"
+    # Not numeric: the authors and years as a stand-in, until Mendeley Cite writes it.
+    first = PENDING if numeric else "(" + "; ".join(label(i) for i in items) + ")"
     at = cc.place(index, after, before, position)
-    data = new_citation(items, PENDING)
-    cc.add(at, "rich_text", encode_tag(data), "", PENDING)
+    data = new_citation(items, first)
+    cc.add(at, "rich_text", encode_tag(data), "", first)
     found = citations()
     renumbered, stale, mine = 0, 0, None
     for c, nums in zip(found, numbering(found)):
-        text = numbers_text(nums)
+        text = numbers_text(nums, style) if numeric else None
         if c["data"] and c["data"]["citationID"] == data["citationID"]:
             mine = c
-        elif text == c["text"]:
+            if not numeric:
+                continue
+        elif not numeric or text == c["text"]:
             continue
         elif not renumber or c.get("version") != "v3":
             stale += 1
@@ -888,7 +908,16 @@ def _insert_citation_impl(index, references, after, before, position, bib_file, 
             renumbered += 1
     cc.show(mine["start"], mine["end"])
     older = sum(1 for c in found if c.get("version") != "v3")
-    return insert_answer(index, mine, items, notes, renumbered, stale, has_bibliography(), older)
+    out = insert_answer(index, mine, items, notes, renumbered, stale, has_bibliography(), older)
+    if not numeric:
+        out.setdefault("warnings", []).insert(0, (
+            f"The document's style is {style['format']}"
+            + (f" ({style['title']})" if style.get("title") else "") + ": the citation shows its "
+            "authors and years until Mendeley Cite's refresh writes it in that style."))
+        if style["format"] == "note":
+            out["warnings"].insert(0, "Mendeley Cite does not take footnote styles: it will "
+                                      "refuse to update this document.")
+    return out
 
 
 def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):

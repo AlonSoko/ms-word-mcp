@@ -12,6 +12,7 @@ from ms_word_mcp.tools import content_controls as cc
 def run(lc) -> None:
     """`lc` is scripts/live_check.py: step(), call_document and the tool modules."""
     citation_steps(lc)
+    style_steps(lc)
     format_steps(lc)
 
 
@@ -41,6 +42,7 @@ def citation_steps(lc) -> None:
              check=lambda o: o.get("text") == "[1]")
         lc.step("three citations of three references", M._list_citations_impl, 1, 50,
              check=lambda o: shown(o) == ["[1]", "[2,3]", "[1]"] and o["references"] == 3
+             and (o["style"]["format"], o["style"]["open"], o["style"]["source"]) == ("numeric", "[", "the citations' text")
              and o["bibliography"] is False and "note" not in o)
         lc.step("the paragraphs read with them", lc.text._get_paragraphs_impl, 1, 3, False,
              check=lambda o: [p["text"] for p in o["paragraphs"]] ==
@@ -68,6 +70,40 @@ def citation_steps(lc) -> None:
         lc.call_document.reset(token)
 
 
+def style_steps(lc) -> None:
+    """The document's style read from its citations: an author-date one gets
+    an author-year text and no numbers."""
+    bib = str(F.BIB)
+    other = lc.step("a document for an author-date style", lc.documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("two paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": "Heat harms.", "style": "Normal"}, {"text": "Purines signal.", "style": "Normal"}],
+                None, None)
+        made = lc.step("a first citation", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end",
+                       bib, False, undo="Insert citation")
+        if "error" in made:
+            return
+        c = M.citations()[0]
+        cc.update(c["start"], tag=M.encode_tag(M.with_text(c["data"], "(Ebi et al., 2021)")),
+                  text="(Ebi et al., 2021)")  # as an author-date style writes it
+        lc.step("the style read as author-date from the citation's text", M._list_citations_impl, 1, 50,
+                check=lambda o: o["style"]["format"] == "author-date" and "numbers" in o
+                and "after_refresh" not in o["citations"][0])
+        lc.step("a new citation gets its authors and year, nothing renumbered", M._insert_citation_impl,
+                2, ["Mucke2020", "Burnstock2006"], None, None, "end", bib, True, undo="Insert citation",
+                check=lambda o: o.get("text") == "(Mücke & Litvinovitch, 2020; Burnstock, 2006)"
+                and not o.get("renumbered") and "author-date" in o["warnings"][0])
+        lc.step("the first one kept its text", M._list_citations_impl, 1, 50,
+                check=lambda o: [c["text"] for c in o["citations"]]
+                == ["(Ebi et al., 2021)", "(Mücke & Litvinovitch, 2020; Burnstock, 2006)"])
+        lc.step("close the document for an author-date style", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
 def _superscript(start: int, end: int) -> bool:
     """Whether the text from start to end is superscript (formatting kept)."""
     doc = backend.word.document()
@@ -89,8 +125,9 @@ def format_steps(lc) -> None:
     token = lc.call_document.set(opened["full_name"])
     formats = lambda o: [c.get("format", "Mendeley Cite v3") for c in o.get("citations", [])]  # noqa: E731
     try:
-        lc.step("every format read, in order", M._list_citations_impl, 1, 50,
+        lc.step("every format read, in order, the style Mendeley Desktop's", M._list_citations_impl, 1, 50,
              check=lambda o: formats(o) == [f for f, _ in F.EXPECTED]
+             and (o["style"]["source"], o["style"].get("id")) == ("Mendeley Desktop", F.STYLE)
              and o["formats"].get("Mendeley Desktop bibliography") == 1
              and "footnotes" in o.get("in_notes", "") and "word_upgrade_citations" in o.get("upgrade", ""))
         lc.step("a v1 citation's references from the saved file, a v2's from its tag", M._list_citations_impl,

@@ -46,6 +46,22 @@ Two things to know about a document others have edited:
   deleted and an inserted copy of the same citation; accepting or rejecting
   the change leaves one.
 
+## The document's citation style
+
+`word_list_citations` gives the document's style (`style`): the one Mendeley
+Cite keeps in the saved file (its title, id and format: numeric,
+author-date, note), else Mendeley Desktop's (`Mendeley Citation Style`, a
+style URL), else what the citations' own text shows. A numeric style's
+numbers are read from the text too: their brackets and separator (`[7,8]`,
+`(7, 8)`, `7,8`), and new and renumbered citations are written that way.
+
+In any other style, Mendeley Cite writes each citation's text itself, so
+nothing is predicted: no `after_refresh`, no renumbering, and a new citation
+shows its authors and years (`(Ebi et al., 2021)`) until Mendeley Cite's
+refresh writes it in the style. A file read while the document has unsaved
+changes is said to be (`style_note`); a style the text does not match is
+too (`mismatch`).
+
 ## Older formats
 
 `word_list_citations` reads every format Mendeley has written (FORMATS.md):

@@ -91,3 +91,31 @@ def test_what_the_saved_file_keeps(tmp_path):
     assert fmt.joined(settings["custom"], fmt.DESKTOP_STYLE) == F.STYLE
     code = fmt.joined(settings["custom"], F.BOOKMARK)
     assert len(code) > 255 and fmt.parse_field(code)["desktop_ids"] == [F.D_SMITH]
+
+
+@pytest.mark.parametrize("texts, style", [
+    (["[1]", "[7,8]", "[21–25]"], {"format": "numeric", "open": "[", "close": "]", "separator": ","}),
+    (["(1)", "(7, 8)", "(3)"], {"format": "numeric", "open": "(", "close": ")", "separator": ", "}),
+    (["1", "7,8"], {"format": "numeric", "open": "", "close": "", "separator": ","}),
+    (["(Smith, 2021)", "(Ebi et al., 2021; Mücke & Litvinovitch, 2020)", "[1]"], {"format": "author-date"}),
+    (["{Formatting Citation}"], None), ([], None),
+])
+def test_the_style_the_citations_show(texts, style):
+    assert fmt.infer_style(texts) == style
+
+
+def test_the_documents_style_from_its_file_and_its_text():
+    cite = {"id": "https://www.zotero.org/styles/apa", "title": "APA", "format": "author-date"}
+    settings = {"add_in": {"MENDELEY_CITATIONS_STYLE": json.dumps(cite)}, "custom": {}}
+    out = fmt.document_style(settings, ["(Smith, 2021)"])
+    assert (out["source"], out["title"], out["format"]) == ("Mendeley Cite", "APA", "author-date")
+    assert "mismatch" not in out and "open" not in out
+    stale = fmt.document_style(settings, ["[1]", "[2]"])
+    assert "Mendeley Cite's refresh will rewrite them" in stale["mismatch"]
+    numeric = {"add_in": {"MENDELEY_CITATIONS_STYLE": json.dumps({"title": "B&P", "format": "numeric"})}, "custom": {}}
+    assert fmt.document_style(numeric, ["(1)", "(2, 3)"])["open"] == "("
+    desktop = fmt.document_style({"add_in": {}, "custom": {f"{fmt.DESKTOP_STYLE}_1": F.STYLE}}, ["(Smith, 2021)"])
+    assert (desktop["source"], desktop["id"], desktop["format"], desktop["format_from"]) == (
+        "Mendeley Desktop", F.STYLE, "author-date", "the citations' text")
+    nothing = fmt.document_style(None, [])
+    assert (nothing["source"], nothing["format"], nothing["open"]) == ("none found", "numeric", "[")
