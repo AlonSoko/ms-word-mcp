@@ -213,6 +213,7 @@ of 108 citations; `tests/live.py` repeats the extension's part on both platforms
 | The same with the bibliography locked | The refresh fails ("failed to sync"), the bibliography left as it was |
 | A style changed in the pane, the document not saved since | The file still names the old style; the citations' text shows the new one |
 | A Desktop citation left in a footnote | The whole document refused ("citations in your footnotes"), until the document is reopened without it |
+| Two references cited from the online library (full data: volume, PMID), one of them cited before in another document whose data lacked its volume, then the add-in's refresh | Citations kept (same ids); the bibliography printed from the add-in's own cache (`citeprocReferences`, in its IndexedDB): the earlier document's data, without the volume. Its code takes a citation's data into that cache only for a reference not yet there, and replaces an entry from the library only when the reference has changed since its last sync (`modified_since`); its copy of the library itself had the volume |
 
 ## The online library and groups
 

@@ -1366,6 +1366,14 @@ def settle(mine_id: str | None, eng: dict, renumber: bool) -> tuple[dict, int, i
     return mine, renumbered, stale, found, formatted
 
 
+#: Measured in Mendeley Cite's code and stored data: it renders from a cache of its own.
+ADD_IN_CACHE = (
+    "Mendeley Cite renders from a cache of its own: a reference it first met in another document keeps "
+    "that document's data there (the document's newer data is not taken), until the reference is edited "
+    "in Mendeley. Its refresh may therefore print less than the library holds (a missing volume, say); "
+    "editing the reference in Mendeley Reference Manager brings its cache up to date.")
+
+
 def _notes_for(out: dict, style: dict, eng: dict, formatted: bool) -> dict:
     warnings = out.setdefault("warnings", [])
     if style.get("format") == "note":
@@ -1396,6 +1404,8 @@ def _insert_citation_impl(index, references, after, before, position, bib_file, 
     older = sum(1 for c in found if c.get("version") != "v3")
     out = insert_answer(index, mine, items, notes, renumbered, stale, has_bibliography(), older)
     out["references"] = [reference_view(e) for e in entries]
+    if library or group:
+        out["add_in_cache"] = ADD_IN_CACHE
     return _notes_for(out, doc_style, eng, formatted)
 
 
@@ -1461,6 +1471,8 @@ def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_t
         warnings.append("When the bibliography should change with it: " + REFRESH)
     if warnings:
         out["warnings"] = warnings
+    if library or group:
+        out["add_in_cache"] = ADD_IN_CACHE
     return _notes_for(out, doc_style, eng, formatted)
 
 

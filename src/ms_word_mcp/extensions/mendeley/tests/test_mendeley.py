@@ -310,3 +310,7 @@ def test_a_reference_found_in_the_library(monkeypatch):
     assert M.resolve(["purinergic signalling"], {}, None, library=True)[0][0]["id"] == "lib-1"
     with pytest.raises(ValueError, match="or the Mendeley library"):
         M.resolve(["Nobody2030"], {}, None, library=True)
+
+
+def test_the_add_in_cache_note_names_what_to_do():
+    assert "edited in Mendeley" in M.ADD_IN_CACHE and "cache of its own" in M.ADD_IN_CACHE

@@ -492,7 +492,8 @@ def library_steps(lc):
                 check=lambda o: any(r.get("source") == "library" for r in o["references"]))
         lc.step("cited by its DOI from the library", M._insert_citation_impl, 1, ["10.1038/sj.bjp.0706429"],
                 None, None, "end", None, True, [], False, "nature", None, True, undo="Insert citation",
-                check=lambda o: o["text"] == "1" and "from the Mendeley library" in o["notes"][0])
+                check=lambda o: o["text"] == "1" and "from the Mendeley library" in o["notes"][0]
+                and "cache of its own" in o["add_in_cache"])
         lc.step("cited by its title from the library", M._insert_citation_impl, 2,
                 ["Heat Extremes, Public Health Impacts, and Adaptation Policy in Germany"],
                 None, None, "end", None, True, [], False, "nature", None, True, undo="Insert citation",
