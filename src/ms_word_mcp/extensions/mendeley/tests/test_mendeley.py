@@ -124,3 +124,43 @@ def test_a_change_must_change_something():
     with pytest.raises(ValidationError, match="Nothing to change"):
         M.SetCitationInput(citation=1)
     assert M.SetCitationInput(citation=1, details=[{"reference": "a", "locator": "5"}]).details[0].label is None
+
+
+def _db(path, sql):
+    import sqlite3
+
+    con = sqlite3.connect(path)
+    con.executescript(sql)
+    con.commit()
+    con.close()
+
+
+def test_the_library_database_is_read_only_in_a_format_this_version_knows(tmp_path, monkeypatch):
+    good = str(tmp_path / "good.db")
+    _db(good, "CREATE TABLE documents_fts_content (c0, c1, c2, c3, c4, c5, c6, c7, c8);"
+              "INSERT INTO documents_fts_content VALUES ('1771ee88-64cd-34bd-93d3-63e0f5157890', "
+              "'Hot weather and heat extremes', '', '', '', '', '', '', '10.1016/S0140-6736(21)01208-3 34237183');")
+    monkeypatch.setattr(M, "library_databases", lambda: [good])
+    ids = M.library_ids()
+    assert ids["doi:10.1016/s0140-6736(21)01208-3"] == ids["pmid:34237183"] == "1771ee88-64cd-34bd-93d3-63e0f5157890"
+    assert M.LIBRARY["state"] == "known" and M.library_note() is None
+    newer = str(tmp_path / "newer.db")
+    _db(newer, "CREATE TABLE documents (id, title);")
+    monkeypatch.setattr(M, "library_databases", lambda: [newer])
+    assert M.library_ids() == {} and M.LIBRARY["state"] == "unknown"
+    assert "no documents_fts_content table" in M.library_note() and "newer Mendeley" in M.library_note()
+    odd = str(tmp_path / "odd.db")
+    _db(odd, "CREATE TABLE documents_fts_content (c0, c1, c8); INSERT INTO documents_fts_content VALUES (42, 't', '');")
+    monkeypatch.setattr(M, "library_databases", lambda: [odd])
+    M.library_ids()
+    assert "not UUIDs" in M.library_note()
+    monkeypatch.setattr(M, "library_databases", lambda: [])
+    M.library_ids()
+    assert M.LIBRARY["state"] == "none" and "No Mendeley Reference Manager library" in M.library_note()
+
+
+def test_the_new_inputs():
+    assert M.SetCitationInput(citation=1, own_text="").own_text == ""
+    assert M.DeleteCitationInput(citation=2).renumber is False
+    with pytest.raises(ValidationError):
+        M.InsertBibliographyInput(after=-1)

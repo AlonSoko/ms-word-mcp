@@ -42,7 +42,7 @@ from pydantic import Field, field_validator, model_validator
 from ... import backend
 from ...tools import content_controls as cc
 from ...tools import fields
-from ...tools._common import READ_ONLY, WRITES, Input, Trimmed, annotations, call, mac_impl
+from ...tools._common import DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, annotations, call, mac_impl
 from ...tools._word import clean_text
 from . import formats as fmt
 
@@ -411,16 +411,54 @@ def library_databases() -> list[str]:
     return sorted(found, key=os.path.getmtime, reverse=True)
 
 
+#: What this version reads of Mendeley Reference Manager's database (measured,
+#: version 2.152): the search index's content table, its columns c0 (the
+#: document's library id, a UUID), c1 (title) and c8 (DOI and PMID).
+LIBRARY_TABLE = "documents_fts_content"
+LIBRARY_COLUMNS = ("c0", "c1", "c8")
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+#: The library's state, as the last library_ids() found it: "known", "none" or "unknown".
+LIBRARY: dict = {"state": "not read"}
+
+
+def read_library(path: str) -> list[tuple]:
+    """(id, title, identifiers) of one database, or ValueError saying what in
+    its format this version does not know."""
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise ValueError(f"it cannot be opened ({exc})") from exc
+    try:
+        cols = [r[1] for r in con.execute(f"PRAGMA table_info({LIBRARY_TABLE})")]
+        if not cols:
+            raise ValueError(f"it has no {LIBRARY_TABLE} table")
+        missing = [c for c in LIBRARY_COLUMNS if c not in cols]
+        if missing:
+            raise ValueError(f"its {LIBRARY_TABLE} table has no column {', '.join(missing)}")
+        rows = con.execute(f"SELECT c0, c1, c8 FROM {LIBRARY_TABLE}").fetchall()
+    except sqlite3.Error as exc:
+        raise ValueError(f"it cannot be read ({exc})") from exc
+    finally:
+        con.close()
+    odd = [r[0] for r in rows[:50] if not (isinstance(r[0], str) and _UUID_RE.match(r[0]))]
+    if odd:
+        raise ValueError(f"its documents' ids are not UUIDs (as {odd[0]!r})")
+    return rows
+
+
 def library_ids() -> dict[str, str]:
     """The library's ids by "doi:…", "pmid:…" and "title:…" (read only: the
-    app may be running)."""
+    app may be running). LIBRARY says what was found: a database this
+    version cannot read is said to be, not taken for an empty library."""
     out: dict[str, str] = {}
-    for path in library_databases():
+    paths = library_databases()
+    problems = []
+    for path in paths:
         try:
-            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-            rows = con.execute("SELECT c0, c1, c8 FROM documents_fts_content").fetchall()
-            con.close()
-        except sqlite3.Error:
+            rows = read_library(path)
+        except ValueError as exc:
+            problems.append(f"{os.path.basename(path)}: {exc}")
             continue
         for doc_id, title, identifiers in rows:
             for token in (identifiers or "").split():
@@ -428,7 +466,24 @@ def library_ids() -> dict[str, str]:
                 out.setdefault(key, doc_id)
             if title:
                 out.setdefault("title:" + norm_title(title), doc_id)
+    if not paths:
+        LIBRARY.update(state="none", documents=0, note=(
+            "No Mendeley Reference Manager library is on this computer: a new reference is cited "
+            "from its own data, with an id of its own."))
+    elif problems and len(problems) == len(paths):
+        LIBRARY.update(state="unknown", documents=0, note=(
+            "Mendeley Reference Manager's library on this computer is in a format this version "
+            "does not know (" + "; ".join(problems) + "), perhaps from a newer Mendeley: a new "
+            "reference is cited from its own data, with an id of its own."))
+    else:
+        LIBRARY.update(state="known", documents=len(set(out.values())), note=None)
+        if problems:
+            LIBRARY["note"] = "Some library databases could not be read: " + "; ".join(problems)
     return out
+
+
+def library_note() -> str | None:
+    return LIBRARY.get("note")
 
 
 def library_id(item: dict, ids: dict[str, str]) -> str | None:
@@ -498,6 +553,8 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None) 
                                  "copy of it.")
                 item["id"] = lib
                 found = item
+                if library_note() and library_note() not in notes:
+                    notes.append(library_note())
         if found is None:
             missing.append(spec)
         else:
@@ -520,6 +577,8 @@ def citation_view(c: dict, expected: list[int] | None, style: dict | None = None
     out = {"nth": c["number"], "index": c["index"], "text": c["text"]}
     if c.get("version") != "v3":
         out["format"] = c["format"]
+    if (c["data"] or {}).get("manualOverride", {}).get("isManuallyOverridden"):
+        out["own_text"] = True
     if c["data"] is None:
         out["problem"] = c.get("problem", "")
         if c.get("field", {}).get("desktop_ids"):
@@ -619,11 +678,14 @@ class SetCitationInput(Input):
         "reference not yet cited in the document."))
     renumber: bool = Field(False, description=(
         "Also give the other citations the numbers Mendeley Cite's refresh will give them."))
+    own_text: str | None = Field(None, max_length=2000, description=(
+        "A text of its own for the citation, which Mendeley Cite keeps instead of the style's "
+        "(its 'Edit citation'); \"\" takes it off, and the style's text comes back."))
 
     @model_validator(mode="after")
     def _something(self):
-        if not (self.add or self.remove or self.details):
-            raise ValueError("Nothing to change: give `add`, `remove` or `details`.")
+        if not (self.add or self.remove or self.details or self.own_text is not None):
+            raise ValueError("Nothing to change: give `add`, `remove`, `details` or `own_text`.")
         return self
 
     @field_validator("bib_file")
@@ -632,6 +694,18 @@ class SetCitationInput(Input):
         if value is not None and not os.path.isabs(value) and value[1:3] not in (":\\", ":/"):
             raise ValueError("bib_file must be a full path.")
         return value
+
+
+class DeleteCitationInput(Input):
+    citation: int = Field(..., ge=1, description="The citation, as word_list_citations numbers it (`nth`).")
+    renumber: bool = Field(False, description=(
+        "Also give the other citations the numbers Mendeley Cite's refresh will give them."))
+
+
+class InsertBibliographyInput(Input):
+    after: int = Field(..., ge=0, description=(
+        "The paragraph it follows, as a References heading (0: the very start). It gets a "
+        "paragraph of its own."))
 
 
 class UpgradeCitationsInput(Input):
@@ -707,7 +781,7 @@ def find_answer(cites: list[dict], query: str, bib_file: str | None, limit: int)
     doc_items = document_items(cites)
     counts: dict[str, int] = {}
     for c in cites:
-        for it in c["data"]["citationItems"]:
+        for it in (c["data"] or {}).get("citationItems", []):
             counts[it["id"]] = counts.get(it["id"], 0) + 1
 
     def hit(item: dict) -> bool:
@@ -733,8 +807,11 @@ def find_answer(cites: list[dict], query: str, bib_file: str | None, limit: int)
             if hit(item):
                 item["id"] = library_id(item, ids) or ""
                 found.append({**summary(item), "key": e["key"], "cited": 0, "source": "bib_file"})
-    return {"success": True, "count": len(found), "references": found[:limit],
-            **({"more": f"{len(found) - limit} more; narrow the query."} if len(found) > limit else {})}
+    out = {"success": True, "count": len(found), "references": found[:limit],
+           **({"more": f"{len(found) - limit} more; narrow the query."} if len(found) > limit else {})}
+    if bib_file and library_note():
+        out["library"] = library_note()
+    return out
 
 
 def insert_answer(index, cite, items, notes, renumbered, stale, bibliography, older=0) -> dict:
@@ -780,6 +857,8 @@ def upgrade_answer(done: dict, skipped: list[dict], found: dict) -> dict:
             notes.append("`converted`: not found in the library, so the id Mendeley Cite itself "
                          "gives a Mendeley Desktop reference it cannot map; it is cited from the "
                          "document's own copy of its data.")
+        if library_note():
+            notes.append(library_note())
         if notes:
             out["ids_note"] = " ".join(notes)
     if skipped:
@@ -1046,7 +1125,8 @@ def settle(mine_id: str, style: dict, renumber: bool) -> tuple[dict, int, int, l
         is_mine = bool(c["data"]) and c["data"]["citationID"] == mine_id
         if is_mine:
             mine = c
-        if not numeric or not (is_mine or predictable(c)):
+        own = bool(c["data"]) and (c["data"].get("manualOverride") or {}).get("isManuallyOverridden")
+        if not numeric or own or not (is_mine or predictable(c)):
             continue
         text = numbers_text(nums, style)
         if text == c["text"]:
@@ -1062,7 +1142,7 @@ def settle(mine_id: str, style: dict, renumber: bool) -> tuple[dict, int, int, l
         c["text"] = text
     if todo:
         found = citations()
-        mine = next(c for c in found if c["data"] and c["data"]["citationID"] == mine_id)
+        mine = next((c for c in found if c["data"] and c["data"]["citationID"] == mine_id), None)
     renumbered = sum(1 for c, _ in todo if c["data"]["citationID"] != mine_id)
     return mine, renumbered, stale, found
 
@@ -1109,7 +1189,7 @@ def _insert_citation_impl(index, references, after, before, position, bib_file, 
     return _style_warnings(out, style, entries)
 
 
-def _set_citation_impl(citation, add, remove, details, bib_file, renumber):
+def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_text):
     import copy
 
     scanned = scan()
@@ -1142,12 +1222,24 @@ def _set_citation_impl(citation, add, remove, details, bib_file, renumber):
     data["citationItems"] = entries = [ordered(e) for e in entries]
     data["isEdited"] = is_edited(entries)
     numeric = style["format"] == "numeric"
-    text = c["text"] if numeric else author_date_text(entries)
-    cc.update(c["start"], tag=encode_tag(with_text(data, text)), text=None if numeric else text)
+    override = data["manualOverride"]
+    if own_text is not None:
+        override.update(isManuallyOverridden=bool(own_text), manualOverrideText=own_text)
+    if override.get("isManuallyOverridden"):
+        # Its own text stays; what the style gives stays in citeprocText.
+        cc.update(c["start"], tag=encode_tag(data), text=override["manualOverrideText"])
+    else:
+        back = own_text == "" and override.get("citeprocText")
+        text = (back or c["text"]) if numeric else author_date_text(entries)
+        cc.update(c["start"], tag=encode_tag(with_text(data, text)),
+                  text=text if (back or not numeric) else None)
     mine, renumbered, stale, found = settle(data["citationID"], style, renumber)
     cc.show(mine["start"], mine["end"])
     out = {"success": True, "nth": mine["number"], "index": mine["index"], "text": mine["text"],
            "references": [reference_view(e) for e in entries]}
+    if override.get("isManuallyOverridden"):
+        out["own_text"] = True
+        out["style_text"] = override.get("citeprocText", "")
     for key, value in (("added", added), ("removed", removed), ("notes", notes)):
         if value:
             out[key] = value
@@ -1162,6 +1254,67 @@ def _set_citation_impl(citation, add, remove, details, bib_file, renumber):
     if warnings:
         out["warnings"] = warnings
     return _style_warnings(out, style, entries)
+
+
+def _delete_citation_impl(citation, renumber):
+    scanned = scan()
+    style, found = scanned["style"], scanned["citations"]
+    c = next((x for x in found if x["number"] == citation), None)
+    if c is None:
+        raise ValueError(f"There is no citation {citation}: the document has {len(found)}. "
+                         "word_list_citations lists them.")
+    if c["source"] != "control":
+        raise ValueError(f"Citation {citation} is a {c['format']}: word_upgrade_citations turns it "
+                         "into Mendeley Cite's own first. Nothing was changed.")
+    before = document_items(found)
+    cited = [label(e["itemData"]) for e in (c["data"] or {}).get("citationItems", [])]
+    cc.remove(c["start"], True)
+    _, renumbered, stale, after = settle(None, style, renumber)
+    still = document_items(after)
+    out = {"success": True, "deleted": c["text"], "index": c["index"], "left": len(after)}
+    if cited:
+        out["references"] = cited
+    gone = [label(item) for rid, item in before.items() if rid not in still]
+    if gone:
+        out["leaves_bibliography"] = gone
+    if renumbered:
+        out["renumbered"] = renumbered
+    warnings = []
+    if stale:
+        warnings.append(f"{stale} other citation(s) show numbers Mendeley Cite will change "
+                        "(word_list_citations gives them as `after_refresh`). " + REFRESH)
+    elif gone:
+        warnings.append("The bibliography lists what is no longer cited until: " + REFRESH)
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+#: What a new bibliography holds until Mendeley Cite fills it.
+BIBLIOGRAPHY_TEXT = "Bibliography: Mendeley Cite's refresh (↻) fills it."
+
+
+def _core(impl):
+    """A core tool's body for the platform this runs on."""
+    from ...tools import _common
+
+    return _common.MAC_IMPLS.get(impl.__name__, impl) if backend.IS_MACOS else impl
+
+
+def _insert_bibliography_impl(after):
+    from ...tools import text as core_text
+
+    there = cc.controls(BIBLIOGRAPHY)
+    if there:
+        raise ValueError(f"The document has a Mendeley bibliography already, in paragraph "
+                         f"{there[0]['index']}: Mendeley Cite keeps one. Nothing was inserted.")
+    _core(core_text._insert_paragraphs_impl)([{"text": "", "style": "Normal"}], after, None)
+    index = after + 1
+    start, end = cc.add(cc.place(index, None, None, "end"), "rich_text", BIBLIOGRAPHY, "",
+                        BIBLIOGRAPHY_TEXT)
+    cc.show(start, end)
+    return {"success": True, "index": index, "text": BIBLIOGRAPHY_TEXT,
+            "next": "It lists every reference cited once Mendeley Cite renders it. " + REFRESH}
 
 
 def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
@@ -1212,7 +1365,8 @@ def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
 
 
 for _impl in (_list_citations_impl, _find_references_impl, _insert_citation_impl,
-              _set_citation_impl, _upgrade_citations_impl):
+              _set_citation_impl, _delete_citation_impl, _insert_bibliography_impl,
+              _upgrade_citations_impl):
     mac_impl(_impl)(_impl)  # one body: the core's helpers choose COM or the bridge
 del _impl
 
@@ -1259,6 +1413,26 @@ def register(mcp) -> None:
         return await call(_upgrade_citations_impl, p.cite_tags, p.desktop, p.footnote_citations,
                           undo="Upgrade citations")
 
+    @mcp.tool(name="word_delete_citation", annotations=annotations("Delete a citation", DESTRUCTIVE))
+    async def word_delete_citation(params: DeleteCitationInput) -> str:
+        """Delete a Mendeley Cite citation, its text with it. Says which
+        references are no longer cited anywhere, which leave the bibliography
+        at Mendeley Cite's next refresh; with `renumber`, the other citations
+        take their new numbers. On the Mac this goes through ms-word-mcp's
+        VBA bridge."""
+        p = params
+        return await call(_delete_citation_impl, p.citation, p.renumber, undo="Delete citation")
+
+    @mcp.tool(name="word_insert_bibliography",
+              annotations=annotations("Insert the bibliography", WRITES))
+    async def word_insert_bibliography(params: InsertBibliographyInput) -> str:
+        """Insert Mendeley Cite's bibliography in a paragraph of its own after
+        a given one (a References heading): the box the add-in fills, at its
+        refresh, with every reference cited. A document keeps one. On the
+        Mac this goes through ms-word-mcp's VBA bridge."""
+        p = params
+        return await call(_insert_bibliography_impl, p.after, undo="Insert bibliography")
+
     @mcp.tool(name="word_insert_citation", annotations=annotations("Insert a citation", WRITES))
     async def word_insert_citation(params: InsertCitationInput) -> str:
         """Insert a Mendeley Cite citation of one or more references, in
@@ -1276,10 +1450,11 @@ def register(mcp) -> None:
     async def word_set_citation(params: SetCitationInput) -> str:
         """Change a Mendeley Cite citation in place: add references to it, take
         some out, and give a reference a locator ("[7, p. 5]"), a prefix
-        ("see"), a suffix, or show it without its authors or with only them.
-        The citation keeps its place and id; its numbers follow, and with
-        `renumber` the other citations' too. On the Mac this goes through
+        ("see"), a suffix, or show it without its authors or with only them;
+        or give it a text of its own (`own_text`), which Mendeley Cite keeps
+        instead of the style's. The citation keeps its place and id; its
+        numbers follow, and with `renumber` the other citations' too. On the Mac this goes through
         ms-word-mcp's VBA bridge."""
         p = params
         return await call(_set_citation_impl, p.citation, p.add, p.remove, p.details, p.bib_file,
-                          p.renumber, undo="Change citation")
+                          p.renumber, p.own_text, undo="Change citation")

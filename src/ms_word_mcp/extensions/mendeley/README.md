@@ -11,7 +11,9 @@ the Word add-in of Mendeley Reference Manager.
 | `word_list_citations` | The document's Mendeley citations in order: each one's paragraph, the text it shows (`[7,8]`), and the references it cites (id, first author and year, title, journal, DOI, PMID). Says whether there is a Mendeley bibliography, and gives `after_refresh` for a citation the add-in would number otherwise, such as a box someone typed into. |
 | `word_find_references` | Searches the references cited in the document, and those of a BibTeX file exported from Mendeley Reference Manager (`bib_file`), by title words, author, year, DOI or PMID. |
 | `word_insert_citation` | Inserts a citation of one or more references, by id, DOI, PMID or BibTeX key, right after or before a text of a paragraph or at its start or end; with `details`, a reference's locator, prefix, suffix, and author display. |
-| `word_set_citation` | Changes a citation in place: adds references, takes some out, and sets a reference's locator (`[7, p. 5]`), its label (page, chapter, figure...), a prefix (`see`), a suffix, or shows it without its authors or with only them. |
+| `word_set_citation` | Changes a citation in place: adds references, takes some out, and sets a reference's locator (`[7, p. 5]`), its label (page, chapter, figure...), a prefix (`see`), a suffix, or shows it without its authors or with only them; or gives it a text of its own (`own_text`, Mendeley Cite's manual override; `""` takes it off). |
+| `word_delete_citation` | Deletes a citation, its text with it; says which references are no longer cited (they leave the bibliography at the next refresh), and renumbers the rest with `renumber`. |
+| `word_insert_bibliography` | Inserts Mendeley Cite's bibliography in a paragraph of its own after a given one (a References heading), for the add-in to fill at its refresh. A document keeps one. |
 | `word_upgrade_citations` | Turns citations in Mendeley's older formats into Mendeley Cite's own (v3), as Mendeley Cite would: its v1 and v2 citations, and Mendeley Desktop's fields (every version), exported bookmarks and bibliography. |
 
 How a citation is made:
@@ -59,6 +61,22 @@ style's form: since that text cannot be predicted, such a citation gets no
 refused (delete the citation instead), as is a citation in an older format
 (upgrade it first). With `renumber`, the other citations take their new
 numbers too, from the end of the document back.
+
+## A citation's own text
+
+`own_text` is Mendeley Cite's manual override: the citation shows that text,
+and keeps what the style gives in `citeprocText`. A citation with its own
+text is never renumbered (`own_text: true` in the listing); taking it off
+(`own_text: ""`) brings the style's text back, renumbered.
+
+## The library on this computer
+
+A new reference's id comes from Mendeley Reference Manager's database on this
+computer, read only, in the format this version knows (its search index,
+`documents_fts_content`, columns `c0` id, `c1` title, `c8` DOI and PMID; ids
+are UUIDs). A database in another format, as a newer Mendeley may write, is
+said to be, with what differs, and the reference is cited from its own data;
+so is a computer without the library.
 
 ## The document's citation style
 

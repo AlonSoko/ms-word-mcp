@@ -13,6 +13,7 @@ def run(lc) -> None:
     """`lc` is scripts/live_check.py: step(), call_document and the tool modules."""
     citation_steps(lc)
     edit_steps(lc)
+    lifecycle_steps(lc)
     style_steps(lc)
     format_steps(lc)
 
@@ -88,17 +89,17 @@ def edit_steps(lc) -> None:
             lc.step(f"a citation of {key}", M._insert_citation_impl, index, [key], None, None, "end",
                     bib, False, [], undo="Insert citation")
         lc.step("a reference added to the first, the others renumbered", M._set_citation_impl, 1,
-                ["Burnstock2006"], [], [], bib, True, undo="Change citation",
+                ["Burnstock2006"], [], [], bib, True, None, undo="Change citation",
                 check=lambda o: o.get("text") == "[1,2]" and o.get("added") == ["Burnstock, 2006"]
                 and o.get("renumbered") == 2)
         lc.step("numbered as Mendeley Cite will", M._list_citations_impl, 1, 50,
                 check=lambda o: texts(o) == ["[1,2]", "[3]", "[2]"] and "note" not in o)
-        lc.step("one taken out of it", M._set_citation_impl, 1, [], ["Ebi et al., 2021"], [], None, True,
+        lc.step("one taken out of it", M._set_citation_impl, 1, [], ["Ebi et al., 2021"], [], None, True, None,
                 undo="Change citation",
                 check=lambda o: o.get("text") == "[1]" and o.get("removed") == ["Ebi et al., 2021"])
         lc.step("a page and a prefix for one", M._set_citation_impl, 2, [], [],
                 [M.ReferenceDetails(reference="10.3390/IJERPH17217862", locator="5", prefix="see")],
-                None, False, undo="Change citation",
+                None, False, None, undo="Change citation",
                 check=lambda o: o.get("text") == "[2]" and o["references"][0].get("locator") == "5"
                 and o["references"][0].get("locator_label") == "page" and o["references"][0]["label"].startswith("Mücke")
                 and "locators" in o["warnings"][0])
@@ -111,8 +112,8 @@ def edit_steps(lc) -> None:
                 undo="Insert citation",
                 check=lambda o: o.get("text") == "[2]" and o["references"][0].get("locator_label") == "chapter")
         lc.step("emptying a citation is refused", M._set_citation_impl, 1, [], ["Burnstock, 2006"], [],
-                None, False, check=lambda o: "delete it instead" in o.get("error", ""))
-        lc.step("a citation that is not there", M._set_citation_impl, 9, ["Ebi2021"], [], [], bib, False,
+                None, False, None, check=lambda o: "delete it instead" in o.get("error", ""))
+        lc.step("a citation that is not there", M._set_citation_impl, 9, ["Ebi2021"], [], [], bib, False, None,
                 check=lambda o: "There is no citation 9" in o.get("error", ""))
         lc.step("the paragraphs read with them", lc.text._get_paragraphs_impl, 1, 3, False,
                 check=lambda o: [p["text"] for p in o["paragraphs"]]
@@ -120,6 +121,53 @@ def edit_steps(lc) -> None:
         lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
                 check=lambda o: o.get("page") == 1)
         lc.step("close the document for changing citations", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def lifecycle_steps(lc) -> None:
+    """A citation's own text, a citation deleted, and the bibliography inserted."""
+    bib = str(F.BIB)
+    other = lc.step("a document for deleting and the bibliography", lc.documents._create_document_impl,
+                    None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    texts = lambda o: [c["text"] for c in o.get("citations", [])]  # noqa: E731
+    try:
+        lc.step("four paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": t, "style": "Normal"} for t in ("Heat harms.", "Germany adapts.",
+                                                         "Purines signal.", "References")], None, None)
+        for index, key in ((1, "Ebi2021"), (2, "Mucke2020"), (3, "Burnstock2006")):
+            lc.step(f"a citation of {key}", M._insert_citation_impl, index, [key], None, None, "end",
+                    bib, False, [], undo="Insert citation")
+        lc.step("a text of its own for the second", M._set_citation_impl, 2, [], [], [], None, False,
+                "[2, Table 1]", undo="Change citation",
+                check=lambda o: o.get("text") == "[2, Table 1]" and o.get("own_text") is True
+                and o.get("style_text") == "[2]")
+        lc.step("the first deleted, the rest renumbered but the one with its own text",
+                M._delete_citation_impl, 1, True, undo="Delete citation",
+                check=lambda o: o.get("deleted") == "[1]" and o.get("left") == 2
+                and o.get("leaves_bibliography") == ["Ebi et al., 2021"] and o.get("renumbered") == 1)
+        lc.step("its own text kept", M._list_citations_impl, 1, 50,
+                check=lambda o: texts(o) == ["[2, Table 1]", "[2]"] and o["citations"][0].get("own_text") is True)
+        lc.step("its own text taken off, its number back", M._set_citation_impl, 1, [], [], [], None, True,
+                "", undo="Change citation", check=lambda o: o.get("text") == "[1]" and "own_text" not in o)
+        lc.step("the bibliography inserted after the References heading", M._insert_bibliography_impl, 4,
+                undo="Insert bibliography", check=lambda o: o.get("index") == 5 and "refresh" in o.get("next", ""))
+        lc.step("a second bibliography refused", M._insert_bibliography_impl, 1,
+                check=lambda o: "in paragraph 5" in o.get("error", ""))
+        lc.step("the document has a bibliography", M._list_citations_impl, 1, 50,
+                check=lambda o: o["bibliography"] is True and texts(o) == ["[1]", "[2]"])
+        lc.step("a citation that is not there", M._delete_citation_impl, 5, False,
+                check=lambda o: "There is no citation 5" in o.get("error", ""))
+        lc.step("the paragraphs read as they should", lc.text._get_paragraphs_impl, 1, 5, False,
+                check=lambda o: [p["text"] for p in o["paragraphs"]]
+                == ["Heat harms.", "Germany adapts.[1]", "Purines signal.[2]", "References",
+                    M.BIBLIOGRAPHY_TEXT])
+        lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
+                check=lambda o: o.get("page") == 1)
+        lc.step("close the document for deleting and the bibliography", lc.documents._close_document_impl, False)
     finally:
         lc.call_document.reset(token)
 
