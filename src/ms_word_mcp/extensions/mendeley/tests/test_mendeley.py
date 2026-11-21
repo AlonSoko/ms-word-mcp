@@ -314,3 +314,15 @@ def test_a_reference_found_in_the_library(monkeypatch):
 
 def test_the_add_in_cache_note_names_what_to_do():
     assert "edited in Mendeley" in M.ADD_IN_CACHE and "cache of its own" in M.ADD_IN_CACHE
+
+
+def test_note_numbers_shorten_a_repeated_reference_as_mendeley_desktop_does():
+    """Measured: Mendeley Desktop 1.19.8, Chicago (note), the same reference in notes 1-3."""
+    from ms_word_mcp.extensions.mendeley import render as R
+    from ms_word_mcp.extensions.mendeley.tests import fixture as F
+
+    style = (F.DATA / "chicago-note-bibliography-desktop.csl").read_text(encoding="utf-8")
+    item = F.items()["Burnstock2006"]
+    cites = [{"citationID": f"C{i}", "citationItems": [{"id": "b", "itemData": {**item, "id": "b"}}]} for i in range(3)]
+    texts = R.render(cites, style, notes=[1, 2, 3], abbreviate=False)["texts"]
+    assert texts == ["Burnstock, “Purinergic Signalling.”", "Burnstock.", "Burnstock."]

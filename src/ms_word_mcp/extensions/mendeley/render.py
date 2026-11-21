@@ -108,9 +108,23 @@ def _repository_style(name: str) -> str:
             return _cached(f"style-{name}.csl", STYLES.format("dependent/" + name))
         except Unavailable as second:
             if "answered 404" in str(first) and "answered 404" in str(second):
+                new = renamed().get(name)
+                if new and new != name:  # a style renamed since (Mendeley Desktop's names are old)
+                    return _repository_style(new)
                 raise Unavailable(f"'{name}' is not a style of the CSL repository (the name in "
                                   "zotero.org/styles, as \"apa\" or \"nlm-citation-sequence\")") from second
             raise
+
+
+RENAMED = "https://raw.githubusercontent.com/citation-style-language/styles/master/renamed-styles.json"
+
+
+def renamed() -> dict:
+    """The repository's renamed styles, old name → new ("chicago-note-bibliography" →
+    "chicago-shortened-notes-bibliography"), fetched once and cached."""
+    if "renamed" not in _ABBR:
+        _ABBR["renamed"] = json.loads(_cached("renamed-styles.json", RENAMED))
+    return _ABBR["renamed"]
 
 
 def _parent(xml: str) -> str | None:
@@ -187,7 +201,7 @@ function mcpRender(job) {
   var texts = [], pre = [];
   for (var i = 0; i < job.citations.length; i++) {
     var r = e.processCitationCluster(job.citations[i], pre, []);
-    pre.push([job.citations[i].citationID, 0]);
+    pre.push([job.citations[i].citationID, job.citations[i].properties.noteIndex]);
     for (var j = 0; j < r[1].length; j++) texts[r[1][j][0]] = r[1][j][1];
   }
   var b = job.bibliography ? e.makeBibliography() : null;
@@ -201,12 +215,15 @@ function mcpRender(job) {
 
 
 def render(citations: list[dict], style: str, lang: str = "en-US", bibliography: bool = False,
-           output: str = "text") -> dict:
+           output: str = "text", notes: list[int] | None = None, abbreviate: bool = True) -> dict:
     """Each citation's text, in document order, as Mendeley Cite renders it
     (and the bibliography's entries, asked for). `citations` are Mendeley
-    citation data (citationID, citationItems with itemData)."""
+    citation data (citationID, citationItems with itemData). `notes`: each
+    citation's footnote number, in a note style (Mendeley Desktop passes it, so
+    that a repeated reference is shortened); `abbreviate`: journals from
+    Mendeley Cite's list, as Mendeley Cite does (Mendeley Desktop does not)."""
     try:
-        table = abbreviations()
+        table = abbreviations() if abbreviate else None
     except Unavailable as exc:
         table = None
         RENDER_NOTES["abbreviations"] = (
@@ -215,6 +232,8 @@ def render(citations: list[dict], style: str, lang: str = "en-US", bibliography:
             "refresh.")
     else:
         RENDER_NOTES.pop("abbreviations", None)
+    if notes is not None and len(notes) != len(citations):
+        raise ValueError("render: one note number for each citation")
     items, clusters, seen = {}, [], set()
     for n, data in enumerate(citations):
         cid = data.get("citationID") or f"CITATION-{n}"
@@ -226,7 +245,8 @@ def render(citations: list[dict], style: str, lang: str = "en-US", bibliography:
             item = {**it.get("itemData", {}), "id": it["id"]}
             items[it["id"]] = abbreviated(item, table) if table is not None else item
             cites.append({k: it[k] for k in CITE_KEYS if k in it})
-        clusters.append({"citationID": cid, "properties": {"noteIndex": 0}, "citationItems": cites})
+        clusters.append({"citationID": cid, "properties": {"noteIndex": notes[n] if notes else 0},
+                         "citationItems": cites})
     locales = {}
     for code in dict.fromkeys([lang, "en-US"]):
         xml = locale_xml(code)

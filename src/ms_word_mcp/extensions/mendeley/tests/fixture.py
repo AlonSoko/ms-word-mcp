@@ -15,7 +15,8 @@ from xml.sax.saxutils import escape, quoteattr
 from ms_word_mcp.extensions import mendeley as M
 from ms_word_mcp.extensions.mendeley import formats as fmt
 
-BIB = Path(__file__).parent / "data" / "sample.bib"
+DATA = Path(__file__).parent / "data"
+BIB = DATA / "sample.bib"
 D_WMO, D_EBI, D_BURN, D_SMITH, D_GONE = (
     "1a2b3c4d-0000-4000-8000-00000000000" + c for c in "12345")
 V1_ID = "MENDELEY_CITATION_7c9e6679-7425-40de-944b-e07fc1f90ae7"
