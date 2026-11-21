@@ -1,0 +1,106 @@
+# The `mendeley` extension: Mendeley Cite
+
+Turned on with `WORD_EXTENSIONS=mendeley` ([docs/EXTENSIONS.md](../../../../docs/EXTENSIONS.md)).
+
+
+For [Mendeley Cite](https://www.mendeley.com/reference-management/mendeley-cite),
+the Word add-in of Mendeley Reference Manager.
+
+| Tool | What it does |
+|---|---|
+| `word_list_citations` | The document's Mendeley citations in order: each one's paragraph, the text it shows (`[7,8]`), and the references it cites (id, first author and year, title, journal, DOI, PMID). Says whether there is a Mendeley bibliography, and gives `after_refresh` for a citation the add-in would number otherwise, such as a box someone typed into. |
+| `word_find_references` | Searches the references cited in the document, and those of a BibTeX file exported from Mendeley Reference Manager (`bib_file`), by title words, author, year, DOI or PMID. |
+| `word_insert_citation` | Inserts a citation of one or more references, by id, DOI, PMID or BibTeX key, right after or before a text of a paragraph or at its start or end. |
+| `word_upgrade_citations` | Turns citations in Mendeley's older formats into Mendeley Cite's own (v3), as Mendeley Cite would: its v1 and v2 citations, and Mendeley Desktop's fields (every version), exported bookmarks and bibliography. |
+
+How a citation is made:
+
+- **In Mendeley's own format.** Mendeley Cite keeps each citation in a content
+  control tagged `MENDELEY_CITATION_v3_` and the base64 of a compact JSON: the
+  citation's id, the text it rendered, and each reference as its library id
+  and CSL-JSON data. The extension writes exactly that, so the add-in takes
+  the citation as one of its own.
+- **A reference already cited** is cited again with the same id and data, so
+  it stays one entry of the bibliography.
+- **A new reference** comes from `bib_file`, a BibTeX export of the Mendeley
+  library. Its library id is looked up, by DOI, PMID or title, in Mendeley
+  Reference Manager's own database on this computer
+  (`~/Library/Application Support/Mendeley Reference Manager/mrm/databases/`
+  on the Mac, `%APPDATA%\Mendeley Reference Manager\mrm\databases\` on
+  Windows), read only. Not found there, it is cited from the document's own
+  copy of its data, as Mendeley Cite cites a reference that is not in the
+  signed-in library.
+- **Numbers.** The new citation shows the number Mendeley Cite will give it:
+  references are numbered where they are first cited, three or more in a row
+  as a range (`[21–25]`). The others keep theirs until the add-in's refresh
+  (↻ in its pane), which renumbers them all and rebuilds the bibliography;
+  `renumber: true` gives them their new numbers at once.
+
+Two things to know about a document others have edited:
+
+- Mendeley's refresh rewrites the text of every citation box. Words someone
+  typed inside a box (`[136 a note]`) are lost then; `word_list_citations`
+  shows such boxes by their `after_refresh`, so the words can be moved out
+  first.
+- A sentence moved with tracked changes on leaves its citation twice, as a
+  deleted and an inserted copy of the same citation; accepting or rejecting
+  the change leaves one.
+
+## Older formats
+
+`word_list_citations` reads every format Mendeley has written (FORMATS.md):
+Mendeley Cite's v3, v2 and v1 tags and its placeholders, and Mendeley
+Desktop's Word fields, from its first form (library UUIDs only) to its
+last (`ADDIN CSL_CITATION {...}`), Word 2011's `PRINTDATE` fields, and the
+bookmarks its "Export as bookmarks" left. Each older citation says its
+`format`; one whose references cannot be read says why (`problem`).
+
+`word_upgrade_citations` rewrites them in v3, as Mendeley Cite does:
+
+- v1 and v2 tags are rewritten in place. A v1 tag's data comes from
+  Mendeley Cite's list in the saved file.
+- A Desktop field becomes a content control around its text, which keeps
+  its formatting (a superscript number stays one) until Mendeley Cite's
+  refresh renders it. Its references get the id the document already
+  cites them by, else their id in the Mendeley library on this computer,
+  else the id Mendeley Cite itself gives (UUID v5 of the Desktop id).
+- Desktop's oldest citations keep only library UUIDs; their data is taken
+  from another citation of the same reference in the document. Where
+  there is none, the citation is left and named.
+- Citations in footnotes (a footnote style) are left, and said to be there:
+  Mendeley Cite refuses to update a document while any are there, not
+  only those citations (measured: "Unable to update document ... citations
+  in your footnotes"). `footnote_citations: "to_text"` turns them into
+  plain text, as Mendeley Cite asks.
+- Mendeley Cite looks for older citations when it loads a document: after
+  an upgrade, reopen the document before its refresh.
+- Desktop's style for the document (`Mendeley Citation Style`) is
+  reported, to be chosen in Mendeley Cite.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `__init__.py` | the extension: its tools, on both platforms |
+| `formats.py` | Mendeley's formats, read and written; no Word |
+| `FORMATS.md` | every format, and where it was found |
+| `tests/` | its unit tests, the fixture document of every format, a sample BibTeX file |
+| `tests/live.py` | its live steps, run by `scripts/live_check.py` |
+
+## Measured
+
+Measured 2026-11-21 on Word for Mac 16.114 with Mendeley Cite 1.55, on a thesis
+of 108 citations; `tests/live.py` repeats the extension's part on both platforms.
+
+| What | Answer |
+|---|---|
+| A citation | A rich-text content control tagged `MENDELEY_CITATION_v3_` + standard base64 of compact JSON (`citationID`, `properties`, `isEdited`, `manualOverride.citeprocText`, `citationItems[id, itemData, isTemporary]`); re-encoding a decoded tag gives it back exactly |
+| The bibliography | A content control tagged `MENDELEY_BIBLIOGRAPHY`, nothing in its tag |
+| The add-in's own list | In its settings in the file (`MENDELEY_CITATIONS`, the style, the bibliography's state); Word's scripting cannot reach it on either platform |
+| A control written in that format by another program, then the add-in's refresh | Taken as a citation: every citation renumbered by first appearance and the bibliography rebuilt from the controls (144 entries, the new reference formatted in the document's style) |
+| A citation's reference id | Its library document id: the same references imported into another library have other ids |
+| Numbers | First appearance; `[7,8]`, three or more in a row as `[21–25]` |
+| A note typed inside a citation box, then the refresh | The box's text is rewritten: the note is gone |
+| A document word_upgrade_citations converted (Mendeley Cite v1/v2, Desktop fields of every form, an exported bookmark, a bibliography), then the refresh | Taken as its own: every citation renumbered, a reference cited both ways one entry, the bibliography rebuilt; a leftover placeholder removed; an unconverted Desktop field left alone |
+| A Desktop citation left in a footnote | The whole document refused ("citations in your footnotes"), until the document is reopened without it |
+

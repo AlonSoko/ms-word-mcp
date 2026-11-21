@@ -1,0 +1,1000 @@
+"""Mendeley Cite: its citations read, its references found, and real ones inserted.
+
+An extension (extensions/__init__.py): loaded when WORD_EXTENSIONS names
+mendeley.
+
+Mendeley Cite, the Word add-in of Mendeley Reference Manager, keeps each
+citation in a rich-text content control tagged
+MENDELEY_CITATION_v3_ + base64 of compact JSON: the citation's own id, the
+text Mendeley rendered (manualOverride.citeprocText) and each reference
+cited, as its Mendeley library id and its data in CSL-JSON (itemData).
+The bibliography is a content control tagged MENDELEY_BIBLIOGRAPHY.
+
+Measured on Word for Mac 16.114 with Mendeley Cite 1.55 (README.md): a
+control written in that format, by anyone, is a citation to the add-in. Its
+refresh (the ↻ in its pane) renumbers every citation in the order the
+references first appear and rebuilds the bibliography from the controls, not
+from the list it keeps in its own settings. So the tools here write citations
+as Mendeley does, number the new one as Mendeley will, and leave the rest of
+the renumbering and the bibliography to that refresh.
+
+A reference already cited in the document is cited again with the same id
+and data, so it stays one entry of the bibliography. A new one is taken from
+a BibTeX file exported from Mendeley Reference Manager, with its library id
+looked up in Mendeley Reference Manager's own database on this computer.
+
+The content controls themselves are the core's (tools/content_controls.py):
+COM on Windows, ms-word-mcp's VBA bridge on the Mac.
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import sqlite3
+import uuid
+from typing import Literal
+
+from pydantic import Field, field_validator, model_validator
+
+from ... import backend
+from ...tools import content_controls as cc
+from ...tools import fields
+from ...tools._common import READ_ONLY, WRITES, Input, Trimmed, annotations, call, mac_impl
+from ...tools._word import clean_text
+from . import formats as fmt
+
+NAME = "mendeley"
+ADD_IN = "Mendeley Cite (Mendeley Reference Manager's Word add-in)"
+DESCRIPTION = ("Mendeley Cite's citations: list them, find references, and insert real ones "
+               "that the add-in numbers and puts in its bibliography.")
+AREA = "Citations and references (Mendeley Cite)"
+
+PREFIX = fmt.V3
+BIBLIOGRAPHY = fmt.BIBLIOGRAPHY
+PENDING = "[?]"
+
+#: What Mendeley Cite does with a document that has Desktop citations in footnotes (measured).
+IN_NOTES = ("{n} Mendeley Desktop citation(s) are in footnotes or endnotes, a footnote style. "
+            "Mendeley Cite refuses to update a document while any are there (\"Unable to update "
+            "document ... citations in your footnotes\"), not only those citations. "
+            "word_upgrade_citations with footnote_citations=\"to_text\" turns them into plain text, "
+            "as Mendeley Cite asks.")
+#: Mendeley Cite checks a document for older citations when it loads it (measured).
+REOPEN = ("If Mendeley Cite was open on this document, save, close and reopen the document "
+          "first: Mendeley Cite only looks for older citations when it loads a document. Then ")
+REFRESH = ("Open Mendeley Cite (References > Mendeley Cite) and press its refresh (↻): it "
+           "renumbers the citations and rebuilds the bibliography.")
+
+
+# -- Mendeley's format ------------------------------------------------------------------
+
+decode_tag = fmt.decode_v3
+encode_tag = fmt.encode_v3
+
+
+def numbers_text(numbers: list[int]) -> str:
+    """[7,8], [21–25], [45,50–52]: three or more in a row are a range with an
+    en dash, two are not (as the thesis's citations read)."""
+    nums = sorted(set(numbers))
+    parts, i = [], 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        if j - i >= 2:
+            parts.append(f"{nums[i]}–{nums[j]}")
+        else:
+            parts.extend(str(n) for n in nums[i:j + 1])
+        i = j + 1
+    return "[" + ",".join(parts) + "]"
+
+
+def numbering(citations: list[dict]) -> list[list[int]]:
+    """Each citation's numbers, a reference numbered where it is first cited."""
+    order: dict[str, int] = {}
+    out = []
+    for c in citations:
+        nums = []
+        for item in (c["data"] or {}).get("citationItems", []):
+            order.setdefault(item["id"], len(order) + 1)
+            nums.append(order[item["id"]])
+        out.append(nums)
+    return out
+
+
+def new_citation(items: list[dict], text: str) -> dict:
+    return {"citationID": "MENDELEY_CITATION_" + str(uuid.uuid4()),
+            "properties": {"noteIndex": 0},
+            "isEdited": False,
+            "manualOverride": {"isManuallyOverridden": False, "citeprocText": text,
+                               "manualOverrideText": ""},
+            "citationItems": [{"id": i["id"], "itemData": i, "isTemporary": False}
+                              for i in items]}
+
+
+def with_text(data: dict, text: str) -> dict:
+    return {**data, "manualOverride": {**data["manualOverride"], "citeprocText": text}}
+
+
+def year_of(item: dict):
+    parts = (item.get("issued") or {}).get("date-parts") or [[None]]
+    return parts[0][0] if parts and parts[0] else None
+
+
+def label(item: dict) -> str:
+    """"Damri et al., 2021": how a reference is named to the caller."""
+    authors = item.get("author") or []
+    first = (authors[0].get("family") or authors[0].get("literal") or "") if authors else ""
+    who = (first + (" et al." if len(authors) > 2 else
+                    f" & {authors[1].get('family', '')}" if len(authors) == 2 else "")).strip()
+    year = year_of(item)
+    return f"{who or item.get('title', '')[:40]}, {year}" if year else (who or item.get("title", ""))
+
+
+def summary(item: dict) -> dict:
+    out = {"id": item["id"], "label": label(item), "title": (item.get("title") or "")[:160]}
+    for key, name in (("container-title", "journal"), ("DOI", "doi"), ("PMID", "pmid")):
+        if item.get(key):
+            out[name] = item[key]
+    if year_of(item):
+        out["year"] = year_of(item)
+    return out
+
+
+def norm_doi(value: str) -> str:
+    v = value.strip().lower()
+    for lead in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "doi:"):
+        if v.startswith(lead):
+            v = v[len(lead):]
+    return v
+
+
+def norm_title(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (value or "").lower()).strip()
+
+
+# -- references from a BibTeX file (Mendeley Reference Manager's export) -------------------
+
+_LATEX = {r"\&": "&", r"\%": "%", r"\_": "_", r"\$": "$", r"\#": "#", "--": "–", "~": " "}
+
+
+#: LaTeX's accent commands, as the combining mark each puts on its letter.
+_ACCENTS = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303",
+            "=": "\u0304", ".": "\u0307", "c": "\u0327", "v": "\u030c", "u": "\u0306",
+            "H": "\u030b", "k": "\u0328"}
+
+
+def _accents(value: str) -> str:
+    """{\\"u} and \\"u as ü, \\c{c} as ç: an author's name as it is spelled."""
+    import unicodedata
+
+    def one(m):
+        return unicodedata.normalize("NFC", m.group(2) + _ACCENTS[m.group(1)])
+
+    value = re.sub(r"\{?\\([\"'`^~=.])\s*\{?([A-Za-z])\}?\}?", one, value)
+    return re.sub(r"\{?\\([cvuHk])[\s{]+([A-Za-z])\}?\}?", one, value)
+
+
+def _clean_bib(value: str) -> str:
+    value = _accents(value)
+    for a, b in _LATEX.items():
+        value = value.replace(a, b)
+    value = re.sub(r"\\[a-zA-Z]+\s*", "", value)  # an accent command: its letter stays
+    return re.sub(r"\s+", " ", value.replace("{", "").replace("}", "")).strip()
+
+
+def parse_bibtex(text: str) -> list[dict]:
+    """The entries of a BibTeX file: {"type", "key", "fields"}. Values in braces
+    (nested) or quotes; a bare value is a number or a month name."""
+    entries, i, n = [], 0, len(text)
+    while True:
+        at = text.find("@", i)
+        if at < 0:
+            break
+        brace = text.find("{", at)
+        if brace < 0:
+            break
+        kind = text[at + 1:brace].strip().lower()
+        comma = text.find(",", brace)
+        if kind in ("comment", "preamble", "string") or comma < 0:
+            i = brace + 1
+            continue
+        key = text[brace + 1:comma].strip()
+        j, fields = comma + 1, {}
+        while j < n:
+            while j < n and text[j] in " \t\r\n,":
+                j += 1
+            if j >= n or text[j] == "}":
+                j += 1
+                break
+            eq = text.find("=", j)
+            name = text[j:eq].strip().lower()
+            j = eq + 1
+            while text[j] in " \t\r\n":
+                j += 1
+            if text[j] == "{":
+                depth, k = 0, j
+                while k < n:
+                    depth += {"{": 1, "}": -1}.get(text[k], 0)
+                    if depth == 0:
+                        break
+                    k += 1
+                value, j = text[j + 1:k], k + 1
+            elif text[j] == '"':
+                k = text.find('"', j + 1)
+                value, j = text[j + 1:k], k + 1
+            else:
+                k = j
+                while k < n and text[k] not in ",}\n":
+                    k += 1
+                value, j = text[j:k].strip(), k
+            fields[name] = _clean_bib(value)
+        entries.append({"type": kind, "key": key, "fields": fields})
+        i = j
+    return entries
+
+
+_TYPES = {"article": "article-journal", "book": "book", "inbook": "chapter",
+          "incollection": "chapter", "inproceedings": "paper-conference",
+          "conference": "paper-conference", "phdthesis": "thesis", "mastersthesis": "thesis",
+          "techreport": "report", "misc": "webpage"}
+
+
+def _authors(value: str) -> list[dict]:
+    out = []
+    for name in re.split(r"\s+and\s+", value or ""):
+        name = name.strip()
+        if not name:
+            continue
+        if "," in name:
+            family, given = (p.strip() for p in name.split(",", 1))
+        elif " " in name:
+            given, family = name.rsplit(" ", 1)
+        else:
+            out.append({"literal": name})
+            continue
+        out.append({"family": family, "given": given, "parse-names": False,
+                    "dropping-particle": "", "non-dropping-particle": ""})
+    return out
+
+
+def bib_to_item(entry: dict, item_id: str) -> dict:
+    """A BibTeX entry as Mendeley Cite's itemData, its keys in Mendeley's order."""
+    f = entry["fields"]
+    item: dict = {"type": _TYPES.get(entry["type"], "article-journal"), "id": item_id,
+                  "title": f.get("title", "")}
+    authors = _authors(f.get("author", ""))
+    if len(authors) == 1 and "literal" in authors[0] and entry["type"] == "misc":
+        authors = [{"family": f.get("author", ""), "given": "", "parse-names": False,
+                    "dropping-particle": "", "non-dropping-particle": ""}]
+    item["author"] = authors
+    for src, dst in (("journal", "container-title"), ("booktitle", "container-title"),
+                     ("doi", "DOI"), ("issn", "ISSN"), ("pmid", "PMID"), ("url", "URL")):
+        if f.get(src) and dst not in item:
+            item[dst] = f[src]
+    if f.get("year", "").isdigit():
+        parts = [int(f["year"])]
+        if f.get("month", "").isdigit():
+            parts.append(int(f["month"]))
+        item["issued"] = {"date-parts": [parts]}
+    for src, dst in (("pages", "page"), ("abstract", "abstract"), ("publisher", "publisher"),
+                     ("issue", "issue"), ("number", "issue"), ("volume", "volume")):
+        if f.get(src) and dst not in item:
+            item[dst] = f[src]
+    if item.get("page"):
+        item["page"] = item["page"].replace("–", "-")
+    return item
+
+
+# -- Mendeley Reference Manager's library ids --------------------------------------------
+
+def library_databases() -> list[str]:
+    """Mendeley Reference Manager's databases on this computer, newest first."""
+    if backend.IS_MACOS:
+        base = os.path.expanduser("~/Library/Application Support/Mendeley Reference Manager")
+    else:
+        base = os.path.join(os.environ.get("APPDATA", ""), "Mendeley Reference Manager")
+    found = glob.glob(os.path.join(base, "mrm", "databases", "*.db"))
+    return sorted(found, key=os.path.getmtime, reverse=True)
+
+
+def library_ids() -> dict[str, str]:
+    """The library's ids by "doi:…", "pmid:…" and "title:…" (read only: the
+    app may be running)."""
+    out: dict[str, str] = {}
+    for path in library_databases():
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            rows = con.execute("SELECT c0, c1, c8 FROM documents_fts_content").fetchall()
+            con.close()
+        except sqlite3.Error:
+            continue
+        for doc_id, title, identifiers in rows:
+            for token in (identifiers or "").split():
+                key = ("pmid:" + token) if token.isdigit() else ("doi:" + norm_doi(token))
+                out.setdefault(key, doc_id)
+            if title:
+                out.setdefault("title:" + norm_title(title), doc_id)
+    return out
+
+
+def library_id(item: dict, ids: dict[str, str]) -> str | None:
+    for key in (("doi:" + norm_doi(item["DOI"])) if item.get("DOI") else None,
+                ("pmid:" + str(item["PMID"])) if item.get("PMID") else None,
+                "title:" + norm_title(item.get("title", ""))):
+        if key and key in ids:
+            return ids[key]
+    return None
+
+
+# -- finding the references a call names ---------------------------------------------------
+
+def document_items(citations: list[dict]) -> dict[str, dict]:
+    items: dict[str, dict] = {}
+    for c in citations:
+        for it in (c["data"] or {}).get("citationItems", []):
+            items.setdefault(it["id"], it["itemData"])
+    return items
+
+
+def _kind(spec: str) -> tuple[str, str]:
+    s = spec.strip()
+    low = s.lower()
+    if low.startswith("pmid:"):
+        return "pmid", s[5:].strip()
+    if s.isdigit():
+        return "pmid", s
+    if low.startswith(("doi:", "https://doi.org/", "http://doi.org/")) or re.match(r"^10\.\d{4,}/", s):
+        return "doi", norm_doi(s)
+    return "other", s
+
+
+def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None) -> tuple[list[dict], list[str]]:
+    """The itemData for each reference named: one cited in the document as it is
+    there, else one of the BibTeX file with its library id. Notes say where a
+    new one's id came from."""
+    by_doi = {norm_doi(i["DOI"]): i for i in doc_items.values() if i.get("DOI")}
+    by_pmid = {str(i["PMID"]): i for i in doc_items.values() if i.get("PMID")}
+    bib = None
+    items, notes, missing = [], [], []
+    for spec in specs:
+        kind, value = _kind(spec)
+        found = (doc_items.get(value) or (by_doi.get(value) if kind == "doi" else None)
+                 or (by_pmid.get(value) if kind == "pmid" else None))
+        if found is None and bib_file:
+            if bib is None:
+                if not os.path.isfile(bib_file):
+                    raise ValueError(f"There is no file at '{bib_file}'.")
+                with open(bib_file, encoding="utf-8", errors="replace") as fh:
+                    bib = parse_bibtex(fh.read())
+            entry = next((e for e in bib if
+                          (kind == "doi" and norm_doi(e["fields"].get("doi", "")) == value)
+                          or (kind == "pmid" and e["fields"].get("pmid") == value)
+                          or (kind == "other" and e["key"] == value)), None)
+            if entry is not None:
+                item = bib_to_item(entry, "")
+                ids = library_ids()
+                lib = library_id(item, ids)
+                if lib:
+                    notes.append(f"{label(item)}: Mendeley library id {lib}.")
+                else:
+                    lib = str(uuid.uuid3(uuid.NAMESPACE_URL,
+                                         "ms-word-mcp:" + (item.get("DOI") or entry["key"])))
+                    notes.append(f"{label(item)} is not in a Mendeley Reference Manager library on "
+                                 "this computer: Mendeley Cite cites it from the document's own "
+                                 "copy of it.")
+                item["id"] = lib
+                found = item
+        if found is None:
+            missing.append(spec)
+        else:
+            items.append(found)
+    if missing:
+        where = ("the document or the BibTeX file" if bib_file else
+                 "the document (give `bib_file`, exported from Mendeley Reference Manager, for "
+                 "a reference not yet cited)")
+        raise ValueError(f"Not found in {where}: {', '.join(missing)}. word_find_references "
+                         "searches them. Nothing was inserted.")
+    seen, unique = set(), []
+    for it in items:
+        if it["id"] not in seen:
+            seen.add(it["id"])
+            unique.append(it)
+    return unique, notes
+
+
+def citation_view(c: dict, expected: list[int] | None) -> dict:
+    out = {"nth": c["number"], "index": c["index"], "text": c["text"]}
+    if c.get("version") != "v3":
+        out["format"] = c["format"]
+    if c["data"] is None:
+        out["problem"] = c.get("problem", "")
+        if c.get("field", {}).get("desktop_ids"):
+            out["desktop_ids"] = c["field"]["desktop_ids"]
+        return out
+    out["references"] = [summary(it["itemData"]) for it in c["data"]["citationItems"]]
+    # A Desktop citation's text is in its own style's form ("1", "(Smith, 2001)"):
+    # what Mendeley Cite will show is only known for its own citations.
+    if c.get("source") == "control" and expected and numbers_text(expected) != c["text"]:
+        out["after_refresh"] = numbers_text(expected)
+    return out
+
+
+# -- inputs -----------------------------------------------------------------------------------
+
+class ListCitationsInput(Input):
+    start: int = Field(1, ge=1, description="The citation to start from, counted from 1 in "
+                                            "the order they come (`nth`).")
+    limit: int = Field(50, ge=1, le=200)
+
+
+class FindReferencesInput(Input):
+    query: Trimmed = Field(..., min_length=1, max_length=200, description=(
+        "Words of the title, an author's name, a year, a DOI or a PMID."))
+    bib_file: Trimmed | None = Field(None, description=(
+        "Full path of a BibTeX file exported from Mendeley Reference Manager, to search "
+        "references not yet cited too."))
+    limit: int = Field(20, ge=1, le=100)
+
+
+class InsertCitationInput(Input):
+    index: int = Field(..., ge=1, description="The paragraph the citation goes in.")
+    references: list[Trimmed] = Field(..., min_length=1, max_length=30, description=(
+        "The references cited, each by its id (word_list_citations, "
+        "word_find_references), DOI, PMID, or BibTeX key."))
+    after: str | None = Field(None, min_length=1, max_length=255, description=(
+        "Put the citation right after the first occurrence of this text in the paragraph, as "
+        "Mendeley does: \"temperatures\" gives \"temperatures[4]\"."))
+    before: str | None = Field(None, min_length=1, max_length=255, description=(
+        "Or right before this text."))
+    position: Literal["end", "start"] = Field("end", description=(
+        "Without `after` or `before`: at the end of the paragraph's text, or its start."))
+    bib_file: Trimmed | None = Field(None, description=(
+        "Full path of a BibTeX file exported from Mendeley Reference Manager, for references "
+        "not yet cited in the document."))
+    renumber: bool = Field(False, description=(
+        "Also give the citations after it the numbers Mendeley Cite's refresh will give them. "
+        "Left out, they keep theirs until that refresh, which is also what rebuilds the "
+        "bibliography."))
+
+    @model_validator(mode="after")
+    def _one_place(self):
+        if self.after is not None and self.before is not None:
+            raise ValueError("Give `after` or `before`, not both.")
+        return self
+
+    @field_validator("bib_file")
+    @classmethod
+    def _full(cls, value):
+        if value is not None and not os.path.isabs(value) and value[1:3] not in (":\\", ":/"):
+            raise ValueError("bib_file must be a full path.")
+        return value
+
+
+class UpgradeCitationsInput(Input):
+    cite_tags: bool = Field(True, description=(
+        "Rewrite Mendeley Cite's older citations (v1, v2) in its current format (v3), "
+        "as Mendeley Cite does when it opens such a document."))
+    desktop: bool = Field(True, description=(
+        "Turn Mendeley Desktop's citations (Word fields, and the bookmarks its "
+        "'Export as bookmarks' left) and its bibliography into Mendeley Cite's, keeping "
+        "their text and its formatting."))
+
+    footnote_citations: Literal["leave", "to_text"] = Field("leave", description=(
+        "Mendeley Desktop citations in footnotes or endnotes (a footnote style): Mendeley "
+        "Cite refuses to update a document while any are there. 'to_text' turns them into "
+        "plain text, as Mendeley Cite asks; 'leave' leaves them and says so."))
+
+    @model_validator(mode="after")
+    def _something(self):
+        if not (self.cite_tags or self.desktop or self.footnote_citations == "to_text"):
+            raise ValueError("Nothing to upgrade: cite_tags and desktop are both false.")
+        return self
+
+
+# -- the answers -------------------------------------------------------------------------
+
+def formats_seen(cites: list[dict], found: dict) -> dict[str, int]:
+    seen: dict[str, int] = {}
+    for c in cites:
+        seen[c["format"]] = seen.get(c["format"], 0) + 1
+    if found.get("bibliographies"):
+        seen["Mendeley Desktop bibliography"] = len(found["bibliographies"])
+    return seen
+
+
+def listing(cites: list[dict], start: int, limit: int, bibliography: bool,
+            found: dict | None = None) -> dict:
+    found = found or {}
+    expected = numbering(cites)
+    shown = [citation_view(c, e) for c, e in zip(cites, expected) if start <= c["number"] < start + limit]
+    out = {"success": True, "count": len(cites), "references": len(document_items(cites)),
+           "bibliography": bibliography or bool(found.get("bibliographies")), "citations": shown}
+    seen = formats_seen(cites, found)
+    if set(seen) - {"Mendeley Cite v3"}:
+        out["formats"] = seen
+        older = sum(n for f, n in seen.items() if f != "Mendeley Cite v3")
+        out["upgrade"] = (f"{older} citation(s) or bibliographies are in older Mendeley formats. "
+                          "word_upgrade_citations turns them into Mendeley Cite's own (v3), as "
+                          "Mendeley Cite itself would.")
+    if found.get("in_notes"):
+        out["in_notes"] = IN_NOTES.format(n=found["in_notes"]) + " They are not listed."
+    stale = sum(1 for c, e in zip(cites, expected)
+                if c.get("source") == "control" and c["data"] and numbers_text(e) != c["text"])
+    if stale:
+        out["note"] = (f"{stale} citation(s) show other numbers than Mendeley Cite's refresh will "
+                       "give them (`after_refresh`). " + REFRESH)
+    if start + limit <= len(cites):
+        out["more"] = f"Citations {start + limit} to {len(cites)} follow; pass start={start + limit}."
+    return out
+
+
+def find_answer(cites: list[dict], query: str, bib_file: str | None, limit: int) -> dict:
+    q = query.strip().lower()
+    doc_items = document_items(cites)
+    counts: dict[str, int] = {}
+    for c in cites:
+        for it in c["data"]["citationItems"]:
+            counts[it["id"]] = counts.get(it["id"], 0) + 1
+
+    def hit(item: dict) -> bool:
+        hay = " ".join([item.get("title", ""), item.get("container-title", ""),
+                        str(item.get("DOI", "")), str(item.get("PMID", "")), str(year_of(item) or ""),
+                        " ".join(a.get("family", "") + " " + a.get("given", "") + a.get("literal", "")
+                                 for a in item.get("author", []))]).lower()
+        return all(word in hay for word in q.split())
+
+    found = [{**summary(i), "cited": counts.get(i["id"], 0), "source": "document"}
+             for i in doc_items.values() if hit(i)]
+    known_doi = {norm_doi(i["DOI"]) for i in doc_items.values() if i.get("DOI")}
+    if bib_file:
+        if not os.path.isfile(bib_file):
+            raise ValueError(f"There is no file at '{bib_file}'.")
+        with open(bib_file, encoding="utf-8", errors="replace") as fh:
+            entries = parse_bibtex(fh.read())
+        ids = library_ids()
+        for e in entries:
+            item = bib_to_item(e, "")
+            if item.get("DOI") and norm_doi(item["DOI"]) in known_doi:
+                continue
+            if hit(item):
+                item["id"] = library_id(item, ids) or ""
+                found.append({**summary(item), "key": e["key"], "cited": 0, "source": "bib_file"})
+    return {"success": True, "count": len(found), "references": found[:limit],
+            **({"more": f"{len(found) - limit} more; narrow the query."} if len(found) > limit else {})}
+
+
+def insert_answer(index, cite, items, notes, renumbered, stale, bibliography, older=0) -> dict:
+    out = {"success": True, "index": index, "text": cite["text"], "nth": cite["number"],
+           "references": [summary(i) for i in items]}
+    if notes:
+        out["notes"] = notes
+    if renumbered:
+        out["renumbered"] = renumbered
+    warnings = []
+    if not bibliography:
+        warnings.append("The document has no Mendeley bibliography yet: insert one with Mendeley "
+                        "Cite (Insert Bibliography) where it belongs.")
+    if stale:
+        warnings.append(f"{stale} other citation(s) show numbers Mendeley Cite will change "
+                        "(word_list_citations gives them as `after_refresh`). " + REFRESH)
+    elif not renumbered:
+        warnings.append("When the bibliography should list a new reference: " + REFRESH)
+    if older:
+        warnings.append(f"{older} citation(s) are in older Mendeley formats; numbers count them "
+                        "where their references can be read. word_upgrade_citations turns them "
+                        "into Mendeley Cite's own.")
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+def upgrade_answer(done: dict, skipped: list[dict], found: dict) -> dict:
+    out = {"success": True, **{k: v for k, v in done.items() if v}}
+    if not any(done.values()) and not skipped and not found.get("in_notes"):
+        out["note"] = "Every Mendeley citation is already in Mendeley Cite's own format (v3)."
+        return out
+    sources = found["ids"].sources
+    if sources:
+        counts: dict[str, int] = {}
+        for source in sources.values():
+            counts[source] = counts.get(source, 0) + 1
+        out["reference_ids"] = counts
+        notes = []
+        if counts.get("library"):
+            notes.append("`library`: the reference's id in the Mendeley library on this computer.")
+        if counts.get("converted"):
+            notes.append("`converted`: not found in the library, so the id Mendeley Cite itself "
+                         "gives a Mendeley Desktop reference it cannot map; it is cited from the "
+                         "document's own copy of its data.")
+        if notes:
+            out["ids_note"] = " ".join(notes)
+    if skipped:
+        out["skipped"] = skipped
+    if found.get("in_notes") and not done.get("footnote_citations"):
+        out["in_notes"] = IN_NOTES.format(n=found["in_notes"])
+    style = fmt.style(found["settings"]) if found.get("settings") else None
+    if style and style["source"] == "Mendeley Desktop":
+        out["style"] = (f"Mendeley Desktop's style for this document was {style['id']}: choose it "
+                        "in Mendeley Cite (Citation Style) before its refresh.")
+    if done["converted"] or done["bookmarks"] or done["bibliographies"] or done["footnote_citations"]:
+        out["next"] = ("The citations keep the text Mendeley Desktop gave them until Mendeley Cite "
+                       "renders them. " + REOPEN + REFRESH[0].lower() + REFRESH[1:])
+    return out
+
+
+# -- the document a call works on (both platforms) ----------------------------------------------
+
+def _document_file() -> tuple[str | None, bool]:
+    """The document's file, if it has one, and whether it has no unsaved changes."""
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        from ...tools import mac as m
+
+        full, saved = m._full(doc), bool(doc.saved.get())
+    else:
+        full, saved = doc.FullName, bool(doc.Saved)
+    return (full if full and os.path.isfile(full) else None), saved
+
+
+def _settings() -> tuple[dict | None, str | None]:
+    """What the saved file keeps (Mendeley Cite's settings, the custom
+    properties), or why it cannot be read."""
+    path, saved = _document_file()
+    if path is None:
+        return None, "the document has not been saved, and what Mendeley keeps there is read from its file"
+    try:
+        settings = fmt.saved_settings(path)
+    except (OSError, KeyError, ValueError) as exc:  # not a .docx, or a damaged one
+        return None, f"its file could not be read as a .docx ({exc})"
+    if not saved:
+        settings["note"] = ("Read from the file as last saved: the document has unsaved changes.")
+    return settings, None
+
+
+def _fields() -> list[dict]:
+    """Fields that may be Mendeley Desktop's, in the main text (story 1), the
+    footnotes (2) and the endnotes (3): the core's fields.field_list()."""
+    seen, out = set(), []
+    for has in ("Mendeley", "CSL_"):
+        for f in fields.field_list(has):
+            if (f["story"], f["begin"]) not in seen:
+                seen.add((f["story"], f["begin"]))
+                out.append({**f, "text": f["result"]})
+    return out
+
+
+_unlink = fields.unlink
+
+
+def _bookmarks() -> list[dict]:
+    """The bookmarks Mendeley Desktop's "Export as bookmarks" left."""
+    doc = backend.word.document()
+    out = []
+    if backend.IS_MACOS:
+        from appscript import k
+
+        from ...tools import mac as m
+
+        for i in range(1, int(doc.count(each=k.bookmark)) + 1):  # as the core counts them
+            b = doc.bookmarks[i]
+            name = b.name.get()
+            if not name.startswith(fmt.BOOKMARK):
+                continue
+            start, end = b.start_of_bookmark.get(), b.end_of_bookmark.get()
+            out.append({"start": start, "end": end,
+                        "index": int(doc.create_range(start=0, end_=start + 1).count(each=k.paragraph)),
+                        "text": clean_text(m._clean(b.text_object.content.get() or "")), "name": name})
+        return out
+    marks = doc.Bookmarks
+    for i in range(1, marks.Count + 1):
+        b = marks.Item(i)
+        if b.Name.startswith(fmt.BOOKMARK):
+            r = b.Range
+            out.append({"start": r.Start, "end": r.End,
+                        "index": doc.Range(0, r.Start).Paragraphs.Count,
+                        "text": clean_text(r.Text or ""), "name": b.Name})
+    return out
+
+
+def _delete_bookmark(name: str) -> None:
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        doc.bookmarks[name].delete()
+    else:
+        doc.Bookmarks.Item(name).Delete()
+
+
+# -- every citation of the document, whatever its format --------------------------------------
+
+FORMATS = {"v3": "Mendeley Cite v3", "v2": "Mendeley Cite v2", "v1": "Mendeley Cite v1",
+           "placeholder": "Mendeley Cite placeholder"}
+
+
+class Ids:
+    """The id a Mendeley Desktop reference gets in Mendeley Cite's format:
+    the one the document already cites it by, else its id in the Mendeley
+    library on this computer, else the one Mendeley Cite itself gives a
+    reference its library does not map (UUID v5 of the Desktop id)."""
+
+    def __init__(self, cited: list[dict]):
+        self.by_legacy: dict[str, str] = {}
+        self.cited: dict[str, dict] = {}
+        for c in cited:
+            for it in c["data"]["citationItems"]:
+                if it.get("legacyDesktopId"):
+                    self.by_legacy.setdefault(it["legacyDesktopId"], it["id"])
+                self.cited.setdefault(it["id"], it["itemData"])
+        self._library = None
+        self.sources: dict[str, str] = {}
+
+    def __call__(self, legacy: str, item: dict) -> str:
+        if legacy in self.by_legacy:
+            self.sources[legacy] = self.sources.get(legacy, "document")
+            return self.by_legacy[legacy]
+        same = library_id(item, {k: v for k, v in self._cited_keys().items()})
+        if same:
+            source, found = "document", same
+        else:
+            if self._library is None:
+                self._library = library_ids()
+            found = library_id(item, self._library)
+            source = "library" if found else "converted"
+            found = found or fmt.converted_id(legacy)
+        self.by_legacy[legacy] = found
+        self.sources[legacy] = source
+        return found
+
+    def _cited_keys(self) -> dict[str, str]:
+        keys: dict[str, str] = {}
+        for cid, item in self.cited.items():
+            if item.get("DOI"):
+                keys.setdefault("doi:" + norm_doi(item["DOI"]), cid)
+            if item.get("PMID"):
+                keys.setdefault(f"pmid:{item['PMID']}", cid)
+            if item.get("title"):
+                keys.setdefault("title:" + norm_title(item["title"]), cid)
+        return keys
+
+
+def scan() -> dict:
+    """Every Mendeley citation of the main text in reading order (`citations`,
+    each with `data` in Mendeley Cite's v3 form, or None and a `problem`), the
+    Desktop bibliographies, what was left in notes, and the saved file's settings."""
+    controls = cc.controls(fmt.CITE)
+    fields = _fields()
+    marks = _bookmarks()
+    settings, why = None, None
+    if (any(fmt.tag_version(c["tag"]) not in ("v3", "bibliography") for c in controls)
+            or marks or fields):
+        settings, why = _settings()  # v1's data, the bookmarks' codes, Desktop's style
+    saved = fmt.saved_citations(settings) if settings else None
+
+    out, bibliographies, notes = [], [], []
+    for c in controls:
+        version = fmt.tag_version(c["tag"])
+        if version in (None, "bibliography"):
+            continue
+        entry = {**c, "source": "control", "version": version, "format": FORMATS[version],
+                 "data": None}
+        try:
+            entry["data"] = fmt.decode(c["tag"], saved)
+        except fmt.NoData as exc:
+            entry["problem"] = f"{exc}" + (f": {why}" if version == "v1" and why else "")
+        except (ValueError, json.JSONDecodeError):
+            entry["problem"] = "its tag cannot be read"
+        out.append(entry)
+
+    desktop = []
+    for f in fields:
+        try:
+            parsed = fmt.parse_field(f["code"])
+        except ValueError as exc:
+            parsed = {"kind": "citation", "form": "unreadable", "problem": str(exc)}
+        if parsed is None:
+            continue
+        if parsed["kind"] == "bibliography":
+            if f["story"] == 1:
+                bibliographies.append(f)
+            continue
+        if f["story"] != 1:
+            notes.append(f)
+            continue
+        desktop.append({**f, "source": "field", "field": parsed})
+    for b in marks:
+        code = fmt.joined(settings["custom"], b["name"]) if settings else None
+        parsed = None
+        if code:
+            try:
+                parsed = fmt.parse_field(code)
+            except ValueError as exc:
+                parsed = {"kind": "citation", "form": "unreadable", "problem": str(exc)}
+        if parsed is None or parsed["kind"] != "citation":
+            parsed = {"kind": "citation", "form": "unreadable",
+                      "problem": "its field code, kept in the document property of its name, "
+                                 "could not be read" + (f": {why}" if why else "")}
+        desktop.append({**b, "source": "bookmark", "field": parsed})
+
+    known = {}
+    for d in desktop:
+        for it in (d["field"].get("data") or {}).get("citationItems", []):
+            if fmt.desktop_id(it):
+                known.setdefault(fmt.desktop_id(it), it.get("itemData") or {})
+    ids = Ids([c for c in out if c["data"]])
+    for d in desktop:
+        f = d["field"]
+        d["format"] = ("Mendeley Desktop field" if d["source"] == "field"
+                       else "Mendeley Desktop bookmark (exported)") + f" ({f['form']})"
+        d["data"] = None
+        if f["form"] == "unreadable":
+            d["problem"] = f["problem"]
+            continue
+        try:
+            d["data"] = fmt.to_v3(f, d["text"], ids, known, fmt.CITE + str(uuid.uuid4()))
+        except fmt.NoData as exc:
+            d["problem"] = str(exc)
+        out.append(d)
+    for d in desktop:
+        if d["field"]["form"] == "unreadable":
+            out.append(d)
+    out.sort(key=lambda c: c["start"])
+    for n, c in enumerate(out, 1):
+        c["number"] = n
+    return {"citations": out, "bibliographies": bibliographies, "in_notes": len(notes), "notes": notes,
+            "settings": settings, "why": why, "ids": ids}
+
+
+def citations() -> list[dict]:
+    return scan()["citations"]
+
+
+def has_bibliography() -> bool:
+    return bool(cc.controls(BIBLIOGRAPHY))
+
+
+def _list_citations_impl(start, limit):
+    found = scan()
+    return listing(found["citations"], start, limit, has_bibliography(), found)
+
+
+def _find_references_impl(query, bib_file, limit):
+    return find_answer(citations(), query, bib_file, limit)
+
+
+def _insert_citation_impl(index, references, after, before, position, bib_file, renumber):
+    found = citations()
+    items, notes = resolve(references, document_items(found), bib_file)
+    at = cc.place(index, after, before, position)
+    data = new_citation(items, PENDING)
+    cc.add(at, "rich_text", encode_tag(data), "", PENDING)
+    found = citations()
+    renumbered, stale, mine = 0, 0, None
+    for c, nums in zip(found, numbering(found)):
+        text = numbers_text(nums)
+        if c["data"] and c["data"]["citationID"] == data["citationID"]:
+            mine = c
+        elif text == c["text"]:
+            continue
+        elif not renumber or c.get("version") != "v3":
+            stale += 1
+            continue
+        c["start"], c["end"] = cc.update(c["start"], tag=encode_tag(with_text(c["data"], text)),
+                                         text=text)
+        c["text"] = text
+        if c is not mine:
+            renumbered += 1
+    cc.show(mine["start"], mine["end"])
+    older = sum(1 for c in found if c.get("version") != "v3")
+    return insert_answer(index, mine, items, notes, renumbered, stale, has_bibliography(), older)
+
+
+def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
+    found = scan()
+    done = {"upgraded": 0, "converted": 0, "bookmarks": 0, "bibliographies": 0,
+            "footnote_citations": 0}
+    if footnote_citations == "to_text":
+        # Their own stories: nothing in the main text moves. From the end back.
+        for f in sorted(found["notes"], key=lambda f: (f["story"], f["begin"]), reverse=True):
+            _unlink(f["story"], f["begin"])
+            done["footnote_citations"] += 1
+    skipped, first = [], None
+    work = list(found["citations"])
+    if desktop:
+        work += [{**b, "source": "bibliography"} for b in found["bibliographies"]]
+    # From the end back: what changes moves nothing before it.
+    for c in sorted(work, key=lambda c: c["start"], reverse=True):
+        if c["source"] == "bibliography":
+            s, e = _unlink(1, c["begin"])
+            cc.add(s, "rich_text", BIBLIOGRAPHY, "", end=e)
+            done["bibliographies"] += 1
+            continue
+        if c["source"] == "control" and c["version"] == "v3":
+            continue
+        if not (cite_tags if c["source"] == "control" else desktop):
+            continue
+        if c["data"] is None:
+            skipped.append({"nth": c["number"], "index": c["index"], "format": c["format"],
+                            "text": c["text"], "why": c.get("problem", "")})
+            continue
+        tag = encode_tag(c["data"])
+        if c["source"] == "control":
+            s, e = cc.update(c["start"], tag=tag)
+            done["upgraded"] += 1
+        elif c["source"] == "field":
+            s, e = _unlink(1, c["begin"])
+            s, e = cc.add(s, "rich_text", tag, "", end=e)
+            done["converted"] += 1
+        else:
+            _delete_bookmark(c["name"])
+            s, e = cc.add(c["start"], "rich_text", tag, "", end=c["end"])
+            done["bookmarks"] += 1
+        first = (s, e)
+    if first:
+        cc.show(*first)
+    skipped.sort(key=lambda k: k["nth"])
+    return upgrade_answer(done, skipped, found)
+
+
+for _impl in (_list_citations_impl, _find_references_impl, _insert_citation_impl,
+              _upgrade_citations_impl):
+    mac_impl(_impl)(_impl)  # one body: the core's helpers choose COM or the bridge
+del _impl
+
+
+# -- the tools --------------------------------------------------------------------------------
+
+def register(mcp) -> None:
+    @mcp.tool(name="word_list_citations", annotations=annotations("List citations", READ_ONLY))
+    async def word_list_citations(params: ListCitationsInput) -> str:
+        """The document's Mendeley Cite citations, in order: each one's place
+        (`nth`), paragraph (`index`), the text it shows ("[7,8]"), and the
+        references it cites (id, first author and year, title, journal, DOI,
+        PMID). Says whether the document has a Mendeley bibliography, and
+        which citations Mendeley Cite's refresh would number otherwise
+        (`after_refresh`), such as a box someone typed into. On the Mac this
+        goes through ms-word-mcp's VBA bridge."""
+        p = params
+        return await call(_list_citations_impl, p.start, p.limit)
+
+    @mcp.tool(name="word_find_references", annotations=annotations("Find references", READ_ONLY))
+    async def word_find_references(params: FindReferencesInput) -> str:
+        """Search the references cited in the document, and those of a BibTeX
+        file exported from Mendeley Reference Manager, by title words, author,
+        year, DOI or PMID. Each one found has the id (or BibTeX key) that
+        word_insert_citation takes, and how often the document cites it."""
+        p = params
+        return await call(_find_references_impl, p.query, p.bib_file, p.limit)
+
+    @mcp.tool(name="word_upgrade_citations",
+              annotations=annotations("Upgrade older citations", WRITES))
+    async def word_upgrade_citations(params: UpgradeCitationsInput) -> str:
+        """Turn citations in Mendeley's older formats into Mendeley Cite's own
+        (v3), as Mendeley Cite would: its earlier v1 and v2 citations, and
+        Mendeley Desktop's (Word fields of every version, Desktop's exported
+        bookmarks, its bibliography). A Desktop reference gets the id the
+        document already cites it by, else its id in the Mendeley library on
+        this computer, else the id Mendeley Cite gives it. The text and its
+        formatting stay until Mendeley Cite's refresh. A citation whose
+        references' data is nowhere in the document is skipped and named.
+        Mendeley Cite refuses a document with Desktop citations in its
+        footnotes: `footnote_citations="to_text"` makes them plain text.
+        On the Mac this goes through ms-word-mcp's VBA bridge."""
+        p = params
+        return await call(_upgrade_citations_impl, p.cite_tags, p.desktop, p.footnote_citations,
+                          undo="Upgrade citations")
+
+    @mcp.tool(name="word_insert_citation", annotations=annotations("Insert a citation", WRITES))
+    async def word_insert_citation(params: InsertCitationInput) -> str:
+        """Insert a Mendeley Cite citation of one or more references, in
+        Mendeley's own format, so the add-in takes it as its own: a reference
+        already cited keeps its id and data (one bibliography entry), a new one
+        comes from `bib_file` with its Mendeley library id. The citation shows
+        the number Mendeley Cite will give it; its refresh (↻) renumbers the
+        rest and rebuilds the bibliography. On the Mac this goes through
+        ms-word-mcp's VBA bridge."""
+        p = params
+        return await call(_insert_citation_impl, p.index, p.references, p.after, p.before,
+                          p.position, p.bib_file, p.renumber, undo="Insert citation")

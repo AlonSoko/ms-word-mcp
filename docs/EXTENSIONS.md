@@ -82,4 +82,6 @@ extension's tools are listed in its README.
 
 ## The extensions
 
-None yet.
+| Extension | For | Its README |
+|---|---|---|
+| `mendeley` | Mendeley Cite, Mendeley Reference Manager's Word add-in (and Mendeley Desktop's older citations) | [mendeley/README.md](../src/ms_word_mcp/extensions/mendeley/README.md) |

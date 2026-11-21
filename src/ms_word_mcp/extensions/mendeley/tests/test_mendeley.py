@@ -1,0 +1,78 @@
+"""The Mendeley extension: Mendeley Cite's format, its numbering, BibTeX references."""
+
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from ms_word_mcp.extensions import mendeley as M
+
+BIB = str(Path(__file__).parent / "data" / "sample.bib")
+
+
+def cite(*ids):
+    return {"data": M.new_citation([{"id": i, "title": i} for i in ids], "[?]"), "text": "[?]"}
+
+
+def test_a_tag_round_trips_as_mendeley_writes_it():
+    data = M.new_citation([{"id": "abc", "type": "article-journal", "title": "Hitze–Wellen"}], "[1]")
+    tag = M.encode_tag(data)
+    assert tag.startswith(M.PREFIX) and len(tag[len(M.PREFIX):]) % 4 == 0
+    assert M.decode_tag(tag) == data
+    assert list(data) == ["citationID", "properties", "isEdited", "manualOverride", "citationItems"]
+    assert list(data["citationItems"][0]) == ["id", "itemData", "isTemporary"]
+
+
+@pytest.mark.parametrize("numbers, text", [
+    ([1], "[1]"), ([8, 7], "[7,8]"), ([21, 22, 23, 24, 25], "[21–25]"),
+    ([45, 50, 51, 52], "[45,50–52]"), ([3, 3, 1], "[1,3]"),
+])
+def test_numbers_read_as_mendeley_writes_them(numbers, text):
+    assert M.numbers_text(numbers) == text
+
+
+def test_a_reference_is_numbered_where_it_is_first_cited():
+    assert M.numbering([cite("a"), cite("b", "c"), cite("a", "d")]) == [[1], [2, 3], [1, 4]]
+
+
+def test_a_bibtex_file_gives_mendeleys_item_data():
+    entries = {e["key"]: e for e in M.parse_bibtex(open(BIB, encoding="utf-8").read())}
+    assert set(entries) == {"Burnstock2006", "Mucke2020", "Ebi2021", "WMO2026"}
+    item = M.bib_to_item(entries["Mucke2020"], "id-1")
+    assert item["author"][0] == {"family": "Mücke", "given": "Hans Guido", "parse-names": False,
+                                 "dropping-particle": "", "non-dropping-particle": ""}
+    assert (item["type"], item["container-title"], item["issue"], item["issued"]) == (
+        "article-journal", "International Journal of Environmental Research and Public Health", "21",
+        {"date-parts": [[2020, 11]]})
+    assert M.bib_to_item(entries["WMO2026"], "w")["type"] == "webpage"
+    assert M.label(M.bib_to_item(entries["Ebi2021"], "e")) == "Ebi et al., 2021"
+
+
+def test_references_are_found_in_the_document_first_then_in_the_bibtex_file(monkeypatch):
+    monkeypatch.setattr(M, "library_ids", lambda: {"doi:10.1038/sj.bjp.0706429": "lib-burnstock"})
+    doc = {"doc-ebi": {"id": "doc-ebi", "DOI": "10.1016/S0140-6736(21)01208-3", "PMID": "1", "title": "x"}}
+    items, notes = M.resolve(["10.1016/s0140-6736(21)01208-3", "Burnstock2006", "pmid:16402102", "Mucke2020"],
+                             doc, BIB)
+    assert [i["id"] for i in items][:2] == ["doc-ebi", "lib-burnstock"]
+    assert len(items) == 3  # Burnstock named twice, cited once
+    assert any("not in a Mendeley Reference Manager library" in n for n in notes)
+    with pytest.raises(ValueError, match="Not found in the document or the BibTeX file: Nobody2030"):
+        M.resolve(["Nobody2030"], doc, BIB)
+    with pytest.raises(ValueError, match="give `bib_file`"):
+        M.resolve(["Mucke2020"], doc, None)
+
+
+def test_the_inputs_check_what_can_be_done():
+    with pytest.raises(ValidationError, match="not both"):
+        M.InsertCitationInput(index=1, references=["a"], after="x", before="y")
+    with pytest.raises(ValidationError, match="full path"):
+        M.InsertCitationInput(index=1, references=["a"], bib_file="refs.bib")
+    with pytest.raises(ValidationError):
+        M.InsertCitationInput(index=1, references=[])
+
+
+def test_the_extension_declares_what_extensions_need():
+    from ms_word_mcp import extensions
+
+    assert all(hasattr(M, n) for n in extensions.REQUIRED) and M.NAME == "mendeley"

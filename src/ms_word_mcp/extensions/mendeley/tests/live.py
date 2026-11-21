@@ -1,0 +1,136 @@
+"""The Mendeley extension's live steps, run by scripts/live_check.py
+(run_extension_steps) in a real Word, on Windows and the Mac."""
+
+from __future__ import annotations
+
+from ms_word_mcp import backend
+from ms_word_mcp.extensions import mendeley as M
+from ms_word_mcp.extensions.mendeley.tests import fixture as F
+from ms_word_mcp.tools import content_controls as cc
+
+
+def run(lc) -> None:
+    """`lc` is scripts/live_check.py: step(), call_document and the tool modules."""
+    citation_steps(lc)
+    format_steps(lc)
+
+
+def citation_steps(lc) -> None:
+    """The Mendeley extension: real Mendeley Cite citations, from a BibTeX file."""
+    bib = str(F.BIB)
+    other = lc.step("a document for Mendeley citations", lc.documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    shown = lambda o: [c["text"] for c in o.get("citations", [])]  # noqa: E731
+    try:
+        made = lc.step("three paragraphs", lc.text._insert_paragraphs_impl,
+                    [{"text": "Global warming harms health.", "style": "Normal"},
+                     {"text": "Heat waves kill.", "style": "Normal"},
+                     {"text": "Purines signal.", "style": "Normal"}], None, None)
+        if "error" in made:
+            return
+        lc.step("a citation of a new reference, right after a word", M._insert_citation_impl, 1,
+             ["Ebi2021"], "warming", None, "end", bib, False, undo="Insert citation",
+             check=lambda o: o.get("text") == "[1]" and "no Mendeley bibliography" in " ".join(o.get("warnings", [])))
+        lc.step("one of two references at the end of a paragraph", M._insert_citation_impl, 2,
+             ["Mucke2020", "10.1038/sj.bjp.0706429"], None, None, "end", bib, False,
+             undo="Insert citation", check=lambda o: o.get("text") == "[2,3]")
+        lc.step("a reference cited again keeps its number and id", M._insert_citation_impl, 3,
+             ["Ebi2021"], "Purines", None, "end", bib, False, undo="Insert citation",
+             check=lambda o: o.get("text") == "[1]")
+        lc.step("three citations of three references", M._list_citations_impl, 1, 50,
+             check=lambda o: shown(o) == ["[1]", "[2,3]", "[1]"] and o["references"] == 3
+             and o["bibliography"] is False and "note" not in o)
+        lc.step("the paragraphs read with them", lc.text._get_paragraphs_impl, 1, 3, False,
+             check=lambda o: [p["text"] for p in o["paragraphs"]] ==
+             ["Global warming[1] harms health.", "Heat waves kill.[2,3]", "Purines[1] signal."])
+        lc.step("one before them all comes first", M._insert_citation_impl, 1, ["WMO2026"], None,
+             "Global", "end", bib, False, undo="Insert citation",
+             check=lambda o: o.get("text") == "[1]" and "3 other citation(s)" in " ".join(o.get("warnings", [])))
+        lc.step("the others are listed as Mendeley's refresh will number them", M._list_citations_impl,
+             1, 50, check=lambda o: shown(o) == ["[1]", "[1]", "[2,3]", "[1]"]
+             and [c.get("after_refresh") for c in o["citations"]] == [None, "[2]", "[3,4]", "[2]"])
+        lc.step("renumbered on request", M._insert_citation_impl, 2, ["Ebi2021"], "Heat", None,
+             "end", bib, True, undo="Insert citation",
+             check=lambda o: o.get("text") == "[2]" and o.get("renumbered") == 3)
+        lc.step("every citation as the refresh will have it", M._list_citations_impl, 1, 50,
+             check=lambda o: shown(o) == ["[1]", "[2]", "[2]", "[3,4]", "[2]"] and "note" not in o)
+        lc.step("a reference found in the document and in the file", M._find_references_impl,
+             "heat", bib, 10, check=lambda o: {(r["label"], r["source"]) for r in o["references"]}
+             >= {("Ebi et al., 2021", "document"), ("Mücke & Litvinovitch, 2020", "document")})
+        lc.step("a reference that is nowhere", M._insert_citation_impl, 1, ["Nobody2030"], None,
+             None, "end", bib, False, check=lambda o: "Nobody2030" in o.get("error", ""))
+        lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
+             check=lambda o: o.get("page") == 1)
+        lc.step("close the document for Mendeley citations", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def _superscript(start: int, end: int) -> bool:
+    """Whether the text from start to end is superscript (formatting kept)."""
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        return bool(doc.create_range(start=start, end_=end).font_object.superscript.get())
+    return bool(doc.Range(start, end).Font.Superscript)
+
+
+def format_steps(lc) -> None:
+    """Mendeley's older formats: Mendeley Cite v1/v2, Mendeley Desktop's fields,
+    its exported bookmarks and bibliography, read and upgraded to v3."""
+    folder = lc.test_folder()
+    folder.mkdir(exist_ok=True)
+    path = F.build(folder / "mendeley-every-format.docx")
+    opened = lc.step("a document with Mendeley citations of every format", lc.documents._open_document_impl,
+                  str(path), False, True)
+    if "error" in opened:
+        return
+    token = lc.call_document.set(opened["full_name"])
+    formats = lambda o: [c.get("format", "Mendeley Cite v3") for c in o.get("citations", [])]  # noqa: E731
+    try:
+        lc.step("every format read, in order", M._list_citations_impl, 1, 50,
+             check=lambda o: formats(o) == [f for f, _ in F.EXPECTED]
+             and o["formats"].get("Mendeley Desktop bibliography") == 1
+             and "footnotes" in o.get("in_notes", "") and "word_upgrade_citations" in o.get("upgrade", ""))
+        lc.step("a v1 citation's references from the saved file, a v2's from its tag", M._list_citations_impl,
+             2, 2, check=lambda o: [c["references"][0]["title"][:12] for c in o["citations"]]
+             == ["Heat Extreme", "Purinergic s"])
+        lc.step("what cannot be read is said, not guessed", M._list_citations_impl, 4, 5,
+             check=lambda o: "placeholder" in o["citations"][0]["problem"]
+             and F.D_GONE in o["citations"][4]["problem"]
+             and o["citations"][3]["references"][0]["title"].startswith("WMO"))
+        up = lc.step("upgraded to Mendeley Cite's format", M._upgrade_citations_impl, True, True, "leave",
+                  undo="Upgrade citations",
+                  check=lambda o: (o.get("upgraded"), o.get("converted"), o.get("bookmarks"),
+                                   o.get("bibliographies")) == (2, 4, 1, 1)
+                  and len(o.get("skipped", [])) == 2 and F.STYLE in o.get("style", "")
+                  and sum(o["reference_ids"].values()) == 4 and o["reference_ids"].get("document") == 2)
+        if "error" in up:
+            return
+        lc.step("now all Mendeley Cite v3 but the two that cannot be", M._list_citations_impl, 1, 50,
+             check=lambda o: formats(o) == ["Mendeley Cite v3"] * 3 + ["Mendeley Cite placeholder"]
+             + ["Mendeley Cite v3"] * 3 + ["Mendeley Desktop field (ids)"] + ["Mendeley Cite v3"] * 2
+             and o["bibliography"] is True)
+        lc.step("the text is as it was, its formatting too", lc.text._get_paragraphs_impl, 5, 10, False,
+             check=lambda o: [p["text"] for p in o["paragraphs"]] ==
+             ["Desktop json4", "Desktop ids and json1", "Desktop ids only4", "Desktop ids nowhere9, edited",
+              "Word 20113, p. 5", "Exported (Smith, 2021)"]
+             and all(_superscript(c["start"], c["end"]) for c in cc.controls(F.fmt.V3)[3:6]))
+        lc.step("a converted citation keeps the id the document cites it by", M._list_citations_impl, 6, 1,
+             check=lambda o: o["citations"][0]["references"][0]["id"] == "lib-ebi")
+        lc.step("upgrading again changes nothing, and says footnote citations block Mendeley Cite",
+                M._upgrade_citations_impl, True, True, "leave",
+                check=lambda o: "skipped" in o and not o.get("converted") and not o.get("upgraded")
+                and "refuses to update" in o.get("in_notes", ""))
+        lc.step("footnote citations made plain text, as Mendeley Cite asks", M._upgrade_citations_impl,
+                True, True, "to_text", undo="Upgrade citations",
+                check=lambda o: o.get("footnote_citations") == 1 and "in_notes" not in o
+                and "reopen" in o.get("next", ""))
+        lc.step("no citation left in a footnote", M._list_citations_impl, 1, 50,
+                check=lambda o: "in_notes" not in o)
+        lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
+             check=lambda o: o.get("page") == 1)
+        lc.step("close the document of every format", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
