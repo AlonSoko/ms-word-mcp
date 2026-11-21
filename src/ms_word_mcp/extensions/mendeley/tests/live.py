@@ -19,6 +19,7 @@ def run(lc) -> None:
     edit_steps(lc)
     lifecycle_steps(lc)
     online_steps(lc)
+    refresh_steps(lc)
     style_steps(lc)
     format_steps(lc)
 
@@ -200,6 +201,64 @@ def online_steps(lc) -> None:
         lc.step("close the document for references looked up online", lc.documents._close_document_impl, False)
     finally:
         lc.call_document.reset(token)
+
+
+def _flag(start: int, end: int, flag: str) -> bool:
+    """A font property of the text from start to end, read from Word."""
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        return bool(getattr(doc.create_range(start=start, end_=end).font_object, flag).get())
+    return bool(getattr(doc.Range(start, end).Font, {"italic": "Italic", "superscript": "Superscript"}[flag]))
+
+
+def refresh_steps(lc) -> None:
+    """Formatted citations (a superscript style) and the bibliography written by the tool."""
+    bib = str(F.BIB)
+    other = lc.step("a document for refreshing", lc.documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("three paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": t, "style": "Normal"} for t in ("Heat harms.", "Purines signal.", "References")],
+                None, None)
+        lc.step("a citation in Nature's style, a superscript number", M._insert_citation_impl, 1, ["Ebi2021"],
+                None, None, "end", bib, False, [], False, "nature", undo="Insert citation",
+                check=lambda o: o.get("text") == "1" and _flag(*_span(M.citations()[0]), "superscript"))
+        lc.step("two more", M._insert_citation_impl, 2, ["Burnstock2006", "Mucke2020"], None, None, "end", bib,
+                False, [], False, "nature", undo="Insert citation",
+                check=lambda o: o.get("text") == "2,3")
+        lc.step("the bibliography's box", M._insert_bibliography_impl, 3, undo="Insert bibliography")
+        out = lc.step("everything refreshed in APA: citations and the bibliography", M._refresh_citations_impl,
+                      True, "apa", undo="Refresh citations",
+                      check=lambda o: o.get("rewritten") == 2 and o["bibliography"]["entries"] == 3
+                      and o["bibliography"]["first"].startswith("Burnstock, G. (2006). Purinergic signalling."))
+        if "error" not in out:
+            lc.step("citations no longer superscript, the journal italic", M._list_citations_impl, 1, 5, "apa",
+                    check=lambda o: [c["text"] for c in o["citations"]]
+                    == ["(Ebi et al., 2021)", "(Burnstock, 2006; Mücke & Litvinovitch, 2020)"]
+                    and not _flag(*_span(M.citations()[0]), "superscript")
+                    and _italic_journal())
+        lc.step("the bibliography reads as APA's", lc.text._get_paragraphs_impl, 4, 6, False,
+                check=lambda o: [p["text"][:22] for p in o["paragraphs"]]
+                == ["Burnstock, G. (2006). ", "Ebi, K. L., Capon, A.,", "Mücke, H. G., & Litvin"])
+        lc.step("a picture of the page", lc.screen._get_page_image_impl, 1, None,
+                check=lambda o: o.get("page") == 1)
+        lc.step("close the document for refreshing", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+
+def _span(c: dict) -> tuple[int, int]:
+    return c["start"], c["end"]
+
+
+def _italic_journal() -> bool:
+    """The first entry's journal name ("British Journal of Pharmacology") is italic."""
+    box = cc.controls(M.BIBLIOGRAPHY)[0]
+    first = box["text"].split("\r")[0] if "\r" in box["text"] else box["text"]
+    at = box["text"].find("British Journal of Pharmacology")
+    return at >= 0 and _flag(box["start"] + at, box["start"] + at + 10, "italic")
 
 
 def style_steps(lc) -> None:

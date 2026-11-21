@@ -14,6 +14,7 @@ the Word add-in of Mendeley Reference Manager.
 | `word_set_citation` | Changes a citation in place: adds references, takes some out, and sets a reference's locator (`[7, p. 5]`), its label (page, chapter, figure...), a prefix (`see`), a suffix, or shows it without its authors or with only them; or gives it a text of its own (`own_text`, Mendeley Cite's manual override; `""` takes it off). |
 | `word_delete_citation` | Deletes a citation, its text with it; says which references are no longer cited (they leave the bibliography at the next refresh), and renumbers the rest with `renumber`. |
 | `word_insert_bibliography` | Inserts Mendeley Cite's bibliography in a paragraph of its own after a given one (a References heading), for the add-in to fill at its refresh. A document keeps one. |
+| `word_refresh_citations` | Does what Mendeley Cite's refresh (↻) does, without it: renders every citation in the document's style, renumbered and formatted, and writes the bibliography's entries, formatted and indented as the add-in writes them. A text of its own is kept. |
 | `word_upgrade_citations` | Turns citations in Mendeley's older formats into Mendeley Cite's own (v3), as Mendeley Cite would: its v1 and v2 citations, and Mendeley Desktop's fields (every version), exported bookmarks and bibliography. |
 
 How a citation is made:
@@ -61,6 +62,25 @@ style's form: since that text cannot be predicted, such a citation gets no
 refused (delete the citation instead), as is a citation in an older format
 (upgrade it first). With `renumber`, the other citations take their new
 numbers too, from the end of the document back.
+
+## Rendering, formatting and the bibliography
+
+Citations and the bibliography are rendered by citeproc-js 1.4.61, the
+release Mendeley Cite bundles, in an embedded V8 (mini-racer; the package's
+`mendeley` extra). citeproc-js is fetched from its release tag on first use,
+checked against a pinned SHA-256 and cached (it is CPAL/AGPL, so it is not
+shipped); so are the style a document names (a dependent style brings its
+parent) and its locale. `style` names another style, `style_file` takes a
+CSL file for a computer offline, and WORD_MENDELEY_STYLE is the style of a
+document that names none yet. A call that cannot render says why and changes
+nothing.
+
+What the style formats (italics, bold, superscript, small caps) is written
+formatted, in citations and in the bibliography. The bibliography's entries
+are paragraphs in its box, with the add-in's indents: 24 pt hanging, or a
+number set in a 32 pt margin with a tab after it. On a thesis of 143
+references, and on an APA bibliography, the tool's refresh writes what the
+add-in's wrote, text, italics and tabs, entry for entry.
 
 ## A citation's own text
 

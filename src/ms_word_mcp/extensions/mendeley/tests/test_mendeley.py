@@ -242,3 +242,26 @@ def test_web_requests_are_checked_by_the_operating_system_when_truststore_is_the
     assert online.tls_context() == "os-checked" and made == [ssl.PROTOCOL_TLS_CLIENT]
     monkeypatch.setitem(sys.modules, "truststore", None)
     assert isinstance(online.tls_context(), ssl.SSLContext)
+
+
+def test_citeprocs_html_as_text_and_formatted_spans():
+    from ms_word_mcp.extensions.mendeley import markup as K
+
+    assert K.runs("(M&#38;M, <i>Nature</i>, 2020)") == ("(M&M, Nature, 2020)", [(6, 12, frozenset({"italic"}))])
+    assert K.runs("<sup>1,2</sup>") == ("1,2", [(0, 3, frozenset({"superscript"}))])
+    assert K.runs('<i>A <span style="font-style:normal;">B</span> C</i>')[1] == [
+        (0, 2, frozenset({"italic"})), (3, 5, frozenset({"italic"}))]
+    assert K.runs('<span style="font-variant:small-caps;">Smith</span>')[1] == [(0, 5, frozenset({"small_caps"}))]
+
+
+def test_a_bibliography_entry_as_mendeley_cite_writes_it():
+    from ms_word_mcp.extensions.mendeley import markup as K
+
+    margin = ('<div class="csl-entry">\n    <div class="csl-left-margin">[126]</div><div class="csl-right-inline">'
+              "Y. Zhang, Purinergic P2X7\nReceptors in <i>Psychiatric</i> Disorders. </div>\n  </div>")
+    text, spans = K.entry(margin)
+    assert text == "[126]\tY. Zhang, Purinergic P2X7 Receptors in Psychiatric Disorders."
+    assert [text[a:b] for a, b, _ in spans] == ["Psychiatric"]
+    text, spans = K.entry('<div class="csl-entry">Burnstock, G. (2006). <i>British Journal</i>, <i>147</i>, 1. </div>')
+    assert text == "Burnstock, G. (2006). British Journal, 147, 1."
+    assert [text[a:b] for a, b, _ in spans] == ["British Journal", "147"]

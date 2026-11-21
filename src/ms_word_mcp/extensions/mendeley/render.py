@@ -179,7 +179,11 @@ function mcpRender(job) {
     for (var j = 0; j < r[1].length; j++) texts[r[1][j][0]] = r[1][j][1];
   }
   var b = job.bibliography ? e.makeBibliography() : null;
-  return JSON.stringify({texts: texts, bibliography: b ? b[1].map(function (s) { return s.trim(); }) : null});
+  var meta = null;
+  if (b) meta = {hangingindent: !!b[0].hangingindent, secondFieldAlign: b[0]["second-field-align"] || false,
+                 maxoffset: b[0].maxoffset || 0, linespacing: b[0].linespacing || 1, entryspacing: b[0].entryspacing || 1};
+  return JSON.stringify({texts: texts, bibliography: b ? b[1].map(function (s) { return s.trim(); }) : null,
+                         bibliography_meta: meta});
 }
 """
 

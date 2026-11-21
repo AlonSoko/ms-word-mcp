@@ -46,6 +46,7 @@ from ...tools._common import DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, ann
 from ...tools._word import clean_text
 from . import formats as fmt
 from . import online as web
+from . import markup
 from . import render as engine
 
 NAME = "mendeley"
@@ -703,6 +704,15 @@ class InsertBibliographyInput(Input):
         "paragraph of its own."))
 
 
+class RefreshCitationsInput(Input):
+    bibliography: bool = Field(True, description="Write the bibliography too (where the document has one).")
+    style: str | None = Field(None, min_length=1, max_length=300, description=(
+        "The citation style to render with, by its CSL name (\"apa\", \"nature\") or URL, "
+        "instead of the document's (Mendeley Cite's), or for a document that has none yet."))
+    style_file: Trimmed | None = Field(None, description=(
+        "Or a CSL style file's full path, as on a computer offline."))
+
+
 class UpgradeCitationsInput(Input):
     cite_tags: bool = Field(True, description=(
         "Rewrite Mendeley Cite's older citations (v1, v2) in its current format (v3), "
@@ -1149,12 +1159,59 @@ def engine_style(style: dict, chosen: str | None, style_file: str | None) -> dic
 
 
 def _plain(html_text: str) -> tuple[str, bool]:
-    """citeproc-js's HTML as the text a citation shows, and whether the style
-    formats it (italics, superscript...), which the text cannot carry."""
-    import html
+    """citeproc-js's HTML as the text a citation shows, and whether the style formats it."""
+    text, spans = markup.runs(html_text)
+    return text, bool(spans)
 
-    formatted = bool(re.search(r"<(i|b|sup|sub|span)\b", html_text))
-    return html.unescape(re.sub(r"<[^>]+>", "", html_text)), formatted
+
+# -- formatting what is written (both platforms) -------------------------------------------------
+
+def _u16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+_COM_FONT = {"italic": "Italic", "bold": "Bold", "superscript": "Superscript", "subscript": "Subscript",
+             "small_caps": "SmallCaps", "underline": "Underline"}
+
+
+def _font(start: int, end: int, values: dict) -> None:
+    """Set the font properties named (markup.FLAGS) of the text from start to end."""
+    if start >= end or not values:
+        return
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        from appscript import k
+
+        font = doc.create_range(start=start, end_=end).font_object
+        for flag, on in values.items():
+            if flag == "underline":
+                font.underline.set(k.underline_single if on else k.underline_none)
+            else:
+                getattr(font, flag).set(bool(on))
+        return
+    font = doc.Range(start, end).Font
+    for flag, on in values.items():
+        setattr(font, _COM_FONT[flag], (1 if on else 0) if flag == "underline" else bool(on))
+
+
+def _format_runs(start: int, text: str, spans: list) -> None:
+    """The text written at `start` in the formatting of its spans, the rest without it."""
+    _font(start, start + _u16(text), dict.fromkeys(markup.FLAGS, False))
+    for a, b, flags in spans:
+        _font(start + _u16(text[:a]), start + _u16(text[:b]), dict.fromkeys(flags, True))
+
+
+def _indent(start: int, end: int, left: float, first: float) -> None:
+    """The paragraphs from start to end indented `left` points, their first line by `first`."""
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        fmt_ = doc.create_range(start=start, end_=end).paragraph_format
+        fmt_.paragraph_format_left_indent.set(left)
+        fmt_.first_line_indent.set(first)
+        return
+    pf = doc.Range(start, end).ParagraphFormat
+    pf.LeftIndent = left
+    pf.FirstLineIndent = first
 
 
 def rendered(found: list[dict], eng: dict) -> dict[int, tuple[str, bool]]:
@@ -1168,7 +1225,7 @@ def rendered(found: list[dict], eng: dict) -> dict[int, tuple[str, bool]]:
     except engine.Unavailable as exc:
         raise ValueError(f"Mendeley Cite's text cannot be rendered here: {exc}. Nothing was "
                          "changed.") from exc
-    return {i: _plain(t) for (i, _), t in zip(targets, out["texts"])}
+    return {i: markup.runs(t) for (i, _), t in zip(targets, out["texts"])}
 
 
 def own(c: dict) -> bool:
@@ -1188,20 +1245,21 @@ def settle(mine_id: str | None, eng: dict, renumber: bool) -> tuple[dict, int, i
             mine = c
         if i not in texts or own(c):
             continue
-        text, fmt_ = texts[i]
+        text, spans = texts[i]
         if is_mine:
-            formatted = fmt_
-        if text == c["text"]:
+            formatted = bool(spans)
+        if text == c["text"] and not (is_mine or (renumber and spans)):
             continue
         if not is_mine and (not renumber or c.get("version") != "v3"):
             stale += 1
             continue
-        todo.append((c, text))
+        todo.append((c, text))  # its own: written and formatted, even if its text is unchanged
     # From the end back: a text that grows or shrinks moves nothing before it.
     for c, text in reversed(todo):
         c["start"], c["end"] = cc.update(c["start"], tag=encode_tag(with_text(c["data"], text)),
                                          text=text)
         c["text"] = text
+        _format_runs(c["start"], text, texts[found.index(c)][1])
     if todo:
         found = citations()
         mine = next((c for c in found if c["data"] and c["data"]["citationID"] == mine_id), None)
@@ -1211,9 +1269,6 @@ def settle(mine_id: str | None, eng: dict, renumber: bool) -> tuple[dict, int, i
 
 def _notes_for(out: dict, style: dict, eng: dict, formatted: bool) -> dict:
     warnings = out.setdefault("warnings", [])
-    if formatted:
-        warnings.insert(0, "The style sets this citation in italics, bold or superscript: its text is "
-                           "written plain until Mendeley Cite's refresh formats it.")
     if style.get("format") == "note":
         warnings.insert(0, "Mendeley Cite does not take footnote styles: it will refuse to update "
                            "this document.")
@@ -1375,6 +1430,66 @@ def _insert_bibliography_impl(after):
             "next": "It lists every reference cited once Mendeley Cite renders it. " + REFRESH}
 
 
+#: The bibliography's indents, as Mendeley Cite writes them (measured, in points):
+#: a style with a hanging indent, and one that sets each number in the margin.
+HANGING, MARGIN_NUMBER = 24.0, 32.0
+
+
+def write_bibliography(eng: dict, found: list[dict]) -> dict | None:
+    """The bibliography's entries, rendered and formatted, in its box (the
+    first, as Mendeley Cite keeps one). None when the document has none."""
+    boxes = cc.controls(BIBLIOGRAPHY)
+    if not boxes:
+        return None
+    cited = [c for c in found if c.get("source") == "control" and c["data"]]
+    try:
+        out = engine.render([c["data"] for c in cited], eng["xml"], eng["lang"], bibliography=True,
+                            output="html")
+    except engine.Unavailable as exc:
+        raise ValueError(f"The bibliography cannot be rendered here: {exc}.") from exc
+    entries = [markup.entry(e) for e in (out["bibliography"] or [])]
+    meta = out.get("bibliography_meta") or {}
+    text = "\r".join(t for t, _ in entries) or " "
+    start, end = cc.update(boxes[0]["start"], text=text)
+    if meta.get("secondFieldAlign"):
+        _indent(start, end, MARGIN_NUMBER, -MARGIN_NUMBER)
+    elif meta.get("hangingindent"):
+        _indent(start, end, HANGING, -HANGING)
+    else:
+        _indent(start, end, 0.0, 0.0)
+    _font(start, end, dict.fromkeys(markup.FLAGS, False))  # once for all: then only the spans
+    at = start
+    for entry_text, spans in entries:
+        for a, b, flags in spans:
+            _font(at + _u16(entry_text[:a]), at + _u16(entry_text[:b]), dict.fromkeys(flags, True))
+        at += _u16(entry_text) + 1
+    return {"entries": len(entries), "index": boxes[0]["index"], "first": entries[0][0][:120] if entries else ""}
+
+
+def _refresh_citations_impl(bibliography, style=None, style_file=None):
+    scanned = scan()
+    eng = engine_style(scanned["style"], style, style_file)
+    _, rewritten, _, found, _ = settle(None, eng, True)
+    out = {"success": True, "citations": len([c for c in found if c.get("source") == "control" and c["data"]]),
+           "rewritten": rewritten, "rendered_with": eng["name"].rsplit("/", 1)[-1]}
+    kept = [c["number"] for c in found if own(c)]
+    if kept:
+        out["own_text_kept"] = kept
+    if bibliography:
+        bib = write_bibliography(eng, found)
+        if bib is None:
+            out["bibliography"] = "The document has no Mendeley bibliography: word_insert_bibliography adds one."
+        else:
+            out["bibliography"] = bib
+    older = [c["number"] for c in found if c.get("source") != "control" or not c["data"]]
+    if older:
+        out["not_rendered"] = (f"Citations {older} are in older formats or have no data: "
+                               "word_upgrade_citations first.")
+    out["next"] = ("Mendeley Cite's own refresh gives the same; its settings in the file (the "
+                   "bibliography's state) are its own to update.")
+    return out
+
+
 def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
     found = scan()
     done = {"upgraded": 0, "converted": 0, "bookmarks": 0, "bibliographies": 0,
@@ -1424,7 +1539,7 @@ def _upgrade_citations_impl(cite_tags, desktop, footnote_citations):
 
 for _impl in (_list_citations_impl, _find_references_impl, _insert_citation_impl,
               _set_citation_impl, _delete_citation_impl, _insert_bibliography_impl,
-              _upgrade_citations_impl):
+              _refresh_citations_impl, _upgrade_citations_impl):
     mac_impl(_impl)(_impl)  # one body: the core's helpers choose COM or the bridge
 del _impl
 
@@ -1481,6 +1596,17 @@ def register(mcp) -> None:
         p = params
         return await call(_delete_citation_impl, p.citation, p.renumber, p.style, p.style_file,
                           undo="Delete citation")
+
+    @mcp.tool(name="word_refresh_citations", annotations=annotations("Refresh citations", WRITES))
+    async def word_refresh_citations(params: RefreshCitationsInput) -> str:
+        """Do what Mendeley Cite's refresh (↻) does, without it: render every
+        citation in the document's style (renumbered, formatted: italics,
+        superscript...) and write the bibliography's entries, formatted and
+        indented as the add-in writes them. A citation with a text of its own
+        keeps it. On the Mac this goes through ms-word-mcp's VBA bridge."""
+        p = params
+        return await call(_refresh_citations_impl, p.bibliography, p.style, p.style_file,
+                          undo="Refresh citations")
 
     @mcp.tool(name="word_insert_bibliography",
               annotations=annotations("Insert the bibliography", WRITES))
