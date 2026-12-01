@@ -591,3 +591,17 @@ repeats it.
 | `Field.Unlink` | The field becomes its result's text, formatted as it was; the text starts where the field began | The same, through the bridge (AppleScript has no unlink, and no fields in notes) |
 | `StoryRanges(2)` / `(3)` in a document without footnotes / endnotes | An error, caught: no such story | The same |
 
+
+## Found while merging #16 to #46 (2026-12-01)
+
+Measured on Word for Mac 16.114 and Word for Windows 16.0.20625 (Microsoft 365,
+x64), each repeated in `scripts/live_check.py`.
+
+| What | Windows | Mac |
+|---|---|---|
+| A paragraph style made through VBA's `Styles.Add(name, 1)` (the bridge's `AddStyle`), with the cursor in a Title | Takes the cursor's formatting at once (formatting._start_plain undoes it) | A linked style: each time its borders or shading are touched (Apple Events or VBA, as word_get_style reads them), every property it does not set itself takes the cursor's formatting (28 pt, the heading font, spacing -0.5 pt). A value set unlike its base's stays; one equal to it does not. Made as `wdStyleTypeParagraphOnly` (5), with Normal named as its base: stays as its base however often it is read |
+| A table of contents with nothing to list | Word's sentence ("目次項目が見つかりません。") in Normal; a real entry in a TOC style | The same |
+| Each section's header, `text object` of its primary header | | Counts its places from 0, each section's from 0 again; a header's `shapes` lists every header's shapes. The paragraph a shape is anchored to tells whose header it is in |
+| Two shapes at 0 and 150 pt grouped | The group's `Left` reads -999998 (wdShapeLeft): the group sits 0.09 pt left of the margin. At 30 and 180 pt it reads 29.85 | Read as `left`, as on Windows |
+| `ReadingOrder` right to left on a right-aligned paragraph | Alignment stays right (`w:jc` right, `w:bidi` added) | The same |
+| word_get_paragraphs with `detail`, 200 paragraphs, without the bridge | | Stopped at its 40 s limit after 135 to 150 paragraphs; with the bridge 0.9 s |
