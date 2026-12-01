@@ -131,6 +131,23 @@ def test_a_bridge_another_server_took_out_is_loaded_again():
     assert first.state() == "on"
 
 
+
+def test_a_request_that_fails_with_the_bridge_there_is_not_sent_twice():
+    """It may have done part of its work: only a template taken out is loaded again."""
+    app, vba = _WinApp(), bridge.Bridge("windows")
+    vba.call(app, "Echo", "a")
+    real = app.Run
+
+    def run(macro, what, request):
+        if what == "Reply":
+            app.runs.append((macro, what, request))
+            raise RuntimeError("COM failed after the macro began")
+        return real(macro, what, request)
+    app.Run = run
+    with pytest.raises(RuntimeError, match="after the macro began"):
+        vba.call(app, "Reply", "x")
+    assert [w for _, w, _ in app.runs].count("Reply") == 1
+
 def test_word_refusing_a_request_is_not_taken_for_a_missing_bridge():
     app, vba = _WinApp(), bridge.Bridge("windows")
     vba.call(app, "Echo", "a")
