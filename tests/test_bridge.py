@@ -528,3 +528,18 @@ def test_a_document_the_macros_cannot_find_is_done_as_before():
     with pytest.raises(bridge.Unavailable, match="cannot find this document"):
         vba.call(app, "FindReplace", "x")
     assert vba.state() == "on"  # the bridge is still used for the next request
+
+
+def test_a_document_the_macros_cannot_find_on_the_first_request_is_done_as_before():
+    """The first request of a server loads the template and goes through the same check."""
+    app, vba = _WinApp(), bridge.Bridge("windows")
+    real = app.Run
+
+    def run(macro, what, request):
+        if what == "FindReplace":
+            return "error\n5\n" + bridge.encode("No open document is called 文書 90")
+        return real(macro, what, request)
+    app.Run = run
+    with pytest.raises(bridge.Unavailable, match="cannot find this document"):
+        vba.call(app, "FindReplace", "x")
+    assert vba.state() == "on"

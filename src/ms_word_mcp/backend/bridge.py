@@ -171,21 +171,9 @@ class Bridge:
             raise Unavailable(self.why_not)
         if not self.ready:
             self._ready(app)
-            return parse(self._run(app, what, list(fields)))
-        try:
             answer = self._run(app, what, list(fields))
-        except Exception:  # noqa: BLE001 - not Word refusing the request: see below
-            # Another server on the same Word may have taken the template out
-            # as it stopped (the one that stops takes it out, to leave Word as
-            # it was): then load it again, once, and ask again. Only then: a
-            # request that failed with the template there may have done part
-            # of its work, and is not sent twice.
-            if self._present(app):
-                raise
-            logger.info("The VBA bridge was taken out; loading it again")
-            self.ready = False
-            self._ready(app)
-            answer = self._run(app, what, list(fields))
+        else:
+            answer = self._run_or_reload(app, what, fields)
         try:
             return parse(answer)
         except BridgeError as exc:
@@ -198,6 +186,22 @@ class Bridge:
                 raise Unavailable(f"Word's macros cannot find this document by its name "
                                   f"({exc})") from None
             raise
+
+    def _run_or_reload(self, app, what: str, fields) -> str:
+        try:
+            return self._run(app, what, list(fields))
+        except Exception:  # noqa: BLE001 - not Word refusing the request: see below
+            # Another server on the same Word may have taken the template out
+            # as it stopped (the one that stops takes it out, to leave Word as
+            # it was): then load it again, once, and ask again. Only then: a
+            # request that failed with the template there may have done part
+            # of its work, and is not sent twice.
+            if self._present(app):
+                raise
+            logger.info("The VBA bridge was taken out; loading it again")
+            self.ready = False
+            self._ready(app)
+            return self._run(app, what, list(fields))
 
     def _present(self, app) -> bool:
         try:
