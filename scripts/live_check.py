@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -411,6 +412,7 @@ def run_picture_bullet_steps() -> None:
         step("close the document for picture bullets", documents._close_document_impl, False)
     finally:
         call_document.reset(token)
+        shutil.rmtree(picture.parent, ignore_errors=True)
 
 
 def run_remove_ruby_steps() -> None:
