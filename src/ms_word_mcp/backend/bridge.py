@@ -173,12 +173,22 @@ class Bridge:
         except Exception:  # noqa: BLE001 - not Word refusing the request: see below
             # Another server on the same Word may have taken the template out
             # as it stopped (the one that stops takes it out, to leave Word as
-            # it was): load it again, once, and ask again.
-            logger.info("The VBA bridge did not answer; loading it again", exc_info=True)
+            # it was): then load it again, once, and ask again. Only then: a
+            # request that failed with the template there may have done part
+            # of its work, and is not sent twice.
+            if self._present(app):
+                raise
+            logger.info("The VBA bridge was taken out; loading it again")
             self.ready = False
             self._ready(app)
             answer = self._run(app, what, list(fields))
         return parse(answer)
+
+    def _present(self, app) -> bool:
+        try:
+            return parse(self._run(app, "Ping", [])) == [VERSION]
+        except Exception:  # noqa: BLE001 - not there
+            return False
 
     def _ready(self, app) -> None:
         try:
