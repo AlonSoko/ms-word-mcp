@@ -1221,13 +1221,15 @@ def _mac_hf_shapes(doc) -> list[tuple]:
     """(reference, name, (part, which, section)) of each shape in a header or
     footer, in their order (hf_key). A header's `shapes` answers the shapes of
     every header and footer, as on Windows: each is kept once, by where its
-    anchor is."""
+    anchor is, and given the section whose header or footer holds that place
+    (the first, where later ones are linked to it), not the section whose
+    collection happened to list it first."""
     from appscript import k
 
     from . import mac as m
     from .page import _mac_hf
 
-    seen, found = set(), []
+    seen, shapes, spans = set(), [], []
     for n in range(1, int(doc.count(each=k.section)) + 1):
         sec = doc.sections[n]
         ps = sec.page_setup
@@ -1236,6 +1238,8 @@ def _mac_hf_shapes(doc) -> list[tuple]:
                     (which == "even" and not ps.odd_and_even_pages_header_footer.get()):
                 continue
             hf = _mac_hf(sec, part, which)
+            text = hf.text_object
+            spans.append(((part, which), text.start_of_content.get(), text.end_of_content.get(), n))
             for i in range(1, int(hf.count(each=k.shape)) + 1):
                 ref = hf.shapes[i]
                 story = MAC_HF_STORIES.get(m._name(ref.anchor.story_type.get()))
@@ -1244,8 +1248,20 @@ def _mac_hf_shapes(doc) -> list[tuple]:
                 if story is None or (name, story, at) in seen:
                     continue
                 seen.add((name, story, at))
-                found.append((hf_key(n, *story, at), hf.shapes[name], name, (*story, n)))
+                shapes.append((hf.shapes[name], name, story, at, n))
+    found = []
+    for ref, name, story, at, listed_in in shapes:
+        n = owning_section(spans, story, at, listed_in)
+        found.append((hf_key(n, *story, at), ref, name, (*story, n)))
     return [(ref, name, where) for _, ref, name, where in sorted(found, key=lambda x: x[0])]
+
+
+def owning_section(spans: list[tuple], story: tuple, at: int, default: int) -> int:
+    """The section whose header or footer of kind `story` (part, which) holds
+    place `at`: `spans` are (story, start, end, section), and a header linked
+    to the one before it covers the same place, so the first section wins."""
+    held = [n for kind, a, b, n in spans if kind == story and a <= at <= b]
+    return min(held) if held else default
 
 
 def _mac_all_names(doc) -> list[str]:

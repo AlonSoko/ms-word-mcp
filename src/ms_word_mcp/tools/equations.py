@@ -339,6 +339,24 @@ class SetEquationInput(Input):
         return value
 
 
+#: The fields an equation's number is made of: SEQ, and STYLEREF before it
+#: for a number with the chapter, "#(" STYLEREF separator SEQ ")".
+NUMBER_FIELDS = ("SEQ", "STYLEREF")
+
+
+def number_fields(codes: list[str]) -> list[int]:
+    """Which of a paragraph's fields (by their codes, in order) make its number."""
+    return [i for i, c in enumerate(codes) if (c or "").split()[:1] in (["SEQ"], ["STYLEREF"])]
+
+
+def number_read(results: list[str], separators: list[str]) -> str:
+    """The number as it reads: each field's result, the separator between."""
+    out = results[0].strip()
+    for sep, result in zip(separators, results[1:]):
+        out += (sep if 0 < len(sep) <= 3 else ".") + result.strip()
+    return out
+
+
 def kept_number_at(code_start: int, read) -> int | None:
     """Where an equation's own text ends: before the "#(" of its number.
 
@@ -374,13 +392,18 @@ def _set_equation_impl(index, equation, fmt, nth=1):
         return _set_inline_equation(doc, index, nth, linear)
     paragraph(doc, index).Range.OMaths.Item(1).Linearize()
     math = paragraph(doc, index).Range.OMaths.Item(1).Range
-    seq = [f for f in (paragraph(doc, index).Range.Fields.Item(i)
-                       for i in range(1, paragraph(doc, index).Range.Fields.Count + 1))
-           if (f.Code.Text or "").split()[:1] == ["SEQ"]]
+    fields = [paragraph(doc, index).Range.Fields.Item(i)
+              for i in range(1, paragraph(doc, index).Range.Fields.Count + 1)]
+    # The number's fields: with the chapter, STYLEREF comes first, and "#("
+    # before it (number_mark).
+    seq = [fields[i] for i in number_fields([f.Code.Text for f in fields])]
     end = math.End
     # Read now: building the equation up again makes its field anew, and the
     # Field read before is then "deleted" (measured on Windows).
-    number = seq[0].Result.Text if seq else None
+    read = lambda a, b: doc.Range(a, b).Text  # noqa: E731
+    number = number_read([f.Result.Text or "" for f in seq],
+                         [read(a.Result.End + 1, b.Code.Start - 1) or ""
+                          for a, b in zip(seq, seq[1:])]) if seq else None
     if seq:
         end = kept_number_at(seq[0].Code.Start, lambda a, b: doc.Range(a, b).Text)
         if end is None:
@@ -688,15 +711,16 @@ def _mac_set_equation(index, equation, fmt, nth=1):
     start, end = m._bounds(doc, index)
     mo = _mac_math_in(doc, start, end)
     math_start, math_end = mo.text_range.start_of_content.get(), mo.text_range.end_of_content.get()
-    seq = None
-    for j in range(1, int(doc.count(each=k.field)) + 1):
-        f = doc.fields[j]
-        if (f.field_code.content.get() or "").split()[:1] == ["SEQ"] and \
-                start <= f.field_code.start_of_content.get() < end:
-            seq = f
-            break
+    within = [doc.fields[j] for j in range(1, int(doc.count(each=k.field)) + 1)
+              if start <= doc.fields[j].field_code.start_of_content.get() < end]
+    numbering = [within[i] for i in number_fields([f.field_code.content.get() for f in within])]
+    seq = numbering[0] if numbering else None  # with the chapter, its STYLEREF
     stop = math_end
-    number = (seq.result_range.content.get() or "").strip() if seq is not None else None
+    read = lambda a, b: doc.create_range(start=a, end_=b).content.get()  # noqa: E731
+    number = number_read(
+        [f.result_range.content.get() or "" for f in numbering],
+        [read(a.result_range.end_of_content.get() + 1, b.field_code.start_of_content.get() - 1)
+         or "" for a, b in zip(numbering, numbering[1:])]) if numbering else None
     if seq is not None:
         stop = kept_number_at(seq.field_code.start_of_content.get(),
                               lambda a, b: doc.create_range(start=a, end_=b).content.get())
@@ -704,7 +728,6 @@ def _mac_set_equation(index, equation, fmt, nth=1):
             mo.build_up()
             raise ValueError(f"The number of the equation in paragraph {index} is not where "
                              "it was put. Nothing was changed.")
-    read = lambda a, b: doc.create_range(start=a, end_=b).content.get()  # noqa: E731
     begin = own_text_start(math_start, read) if seq is not None else math_start
     doc.create_range(start=begin, end_=stop).content.set(linear)
     mo = _mac_math_in(doc, *m._bounds(doc, index))

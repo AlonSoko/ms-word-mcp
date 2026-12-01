@@ -499,3 +499,13 @@ def test_a_shape_is_anchored_to_another_paragraph_by_number():
     with pytest.raises(ValidationError):
         shapes.SetShapeInput(shape="A", anchor_to=0)
     assert "moves a shape of the body" in shapes.REANCHOR_IN_BODY.format(name="H", part="header")
+
+
+def test_a_header_shape_belongs_to_the_section_whose_header_holds_its_anchor():
+    """Word for Mac lists every header's shapes in each section's collection."""
+    primary = ("header", "primary")
+    spans = [(primary, 0, 10, 1), (("footer", "primary"), 0, 5, 1),
+             (primary, 11, 20, 2), (primary, 11, 20, 3)]  # section 3 linked to 2
+    assert shapes.owning_section(spans, primary, 15, 1) == 2
+    assert shapes.owning_section(spans, primary, 4, 3) == 1
+    assert shapes.owning_section(spans, ("footer", "primary"), 15, 1) == 1  # not found: as listed

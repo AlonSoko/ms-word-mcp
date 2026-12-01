@@ -36,3 +36,15 @@ def test_the_input_is_one_line_without_a_number():
     with pytest.raises(ValidationError, match="one line"):
         equations.SetEquationInput(index=2, equation="a\nb")
     assert equations.SetEquationInput(index=2, equation="\\frac{a}{b}").format == "latex"
+
+
+def test_a_number_with_the_chapter_is_kept_from_its_first_field():
+    """"#(" STYLEREF separator SEQ ")": the text ends before the STYLEREF's "#("."""
+    from ms_word_mcp.tools import equations as eq
+
+    codes = [' STYLEREF 1 \\s ', ' SEQ Equation \\* ARABIC \\s 1 ']
+    assert eq.number_fields(codes) == [0, 1]
+    assert eq.number_fields([' PAGE ', ' SEQ Equation ']) == [1]
+    assert eq.number_read(["2", "1"], ["."]) == "2.1"
+    assert eq.number_read(["3"], []) == "3"
+    assert eq.number_read(["2", "1"], ["\x15\x13odd"]) == "2.1"  # what read back is not a separator

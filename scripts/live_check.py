@@ -2366,6 +2366,11 @@ def run_chapter_number_steps() -> None:
              check=lambda o: o.get("number") == "2.1" and "warnings" not in o)
         step("the equation listed with its chapter", equations._list_equations_impl,
              check=lambda o: [e.get("number") for e in o["equations"]] == ["2.1"])
+        step("the equation changed, its number with the chapter kept", equations._set_equation_impl,
+             8, "E=m c^2", "latex", undo="Change equation",
+             check=lambda o: o.get("number") == "2.1" and "warnings" not in o)
+        step("and listed as before", equations._list_equations_impl,
+             check=lambda o: [e.get("number") for e in o["equations"]] == ["2.1"])
         step("a reference to (2.1)", references._insert_cross_reference_impl, 5, 8,
              "label_and_number", "end", None, undo="Insert cross-reference",
              check=lambda o: references.no_marks(o.get("result")) == "(2.1)")
