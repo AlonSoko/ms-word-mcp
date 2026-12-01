@@ -814,6 +814,23 @@ def run_comment_steps() -> None:
         step("and the text is as it was", text._get_paragraphs_impl, 1, 2, False,
              check=lambda o: [p["text"] for p in o["paragraphs"]]
              == ["Alpha beta gamma.", "日本語の本文 𠮷 です。"])
+        made = step("a paragraph for a comment beside a deletion", text._insert_paragraphs_impl,
+                    [{"text": "cat and dog", "style": "Normal"}], None, None)
+        if "error" not in made:
+            at = made["inserted"][0]["index"]
+            step("tracking on, to rewrite it", revisions._set_track_changes_impl, True,
+                 undo="Track changes")
+            step("rewritten: its old cat is now a deletion", text._set_paragraph_text_impl, at,
+                 "a cat", undo="Set paragraph")
+            step("tracking off", revisions._set_track_changes_impl, False, undo="Track changes")
+            step("a comment on cat goes on the cat that is there", comments._add_comment_impl, at,
+                 "Which cat?", "cat", undo="Add comment", check=lambda o: o["on"] == "cat")
+            step("the changes accepted", revisions._accept_revisions_impl, None, True,
+                 undo="Accept changes")
+            step("the comment is still on its cat", comments._list_comments_impl, 1, 100,
+                 check=lambda o: [(c["index"], c["on"]) for c in o["comments"]] == [(at, "cat")])
+            step("and goes", comments._delete_comments_impl, None, True, undo="Delete comments",
+                 check=lambda o: o["left"] == 0)
         step("close the document of comments", documents._close_document_impl, False)
     finally:
         call_document.reset(token)

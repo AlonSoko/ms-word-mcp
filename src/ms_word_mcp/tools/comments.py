@@ -21,7 +21,7 @@ from pydantic import Field, field_validator, model_validator
 
 from .. import backend
 from ._common import DESTRUCTIVE, READ_ONLY, WRITES, Input, annotations, call, follow, mac_impl
-from ._word import clean_text, locate_spans, paragraph
+from ._word import clean_text, deletion_spans, locate_spans, paragraph
 from .revisions import when
 
 #: How much of the text a comment is about an answer holds.
@@ -97,6 +97,23 @@ def highest_first(numbers: list[int], count: int) -> list[int]:
     return sorted(set(numbers), reverse=True)
 
 
+def live_place(raw: str, on: str, index: int, read, start: int, hidden: int,
+               deletions: list[tuple[int, int]], visible) -> tuple[int, int]:
+    """Word's (start, end) of the first occurrence of `on` not in text marked as
+    a tracked deletion: the paragraph readers leave that text out, so a
+    comment on what the caller read is never put on deleted text.
+    `visible()` is the paragraph's text without its deletions."""
+    count = raw.count(on)
+    for k in range(1, count + 1):
+        place = locate_spans(raw, [on] * k, read, start, hidden)[-1]
+        if not deletions or not any(a < place[1] and place[0] < b for a, b in deletions):
+            return place
+    if on in visible():
+        raise ValueError(f"'{on}' runs across text marked as a tracked deletion in paragraph "
+                         f"{index}. Comment on the part before or after it. Nothing was added.")
+    raise not_in_paragraph(on, index)
+
+
 def not_in_paragraph(on: str, index: int) -> ValueError:
     return ValueError(f"'{on}' is not in paragraph {index}. Nothing was added.")
 
@@ -135,11 +152,12 @@ def _scope(doc, index, on):
     rng = paragraph(doc, index).Range
     if on is None:
         return doc.Range(rng.Start, max(rng.Start, rng.End - 1))
+    from ._word import visible_text
+
     raw = rng.Text
-    if raw.find(on) < 0:
-        raise not_in_paragraph(on, index)
     hidden = max(0, rng.End - rng.Start - len(raw.encode("utf-16-le")) // 2)
-    start, end = locate_spans(raw, [on], lambda a, b: doc.Range(a, b).Text, rng.Start, hidden)[0]
+    start, end = live_place(raw, on, index, lambda a, b: doc.Range(a, b).Text, rng.Start, hidden,
+                            deletion_spans(rng), lambda: clean_text(visible_text(rng)[0]))
     return doc.Range(start, end)
 
 
@@ -233,8 +251,7 @@ def _mac_scope(doc, index, on):
     if on is None:
         return doc.create_range(start=start, end_=max(start, end - 1))
     raw = doc.paragraphs[index].text_object.content.get()
-    if raw.find(on) < 0:
-        raise not_in_paragraph(on, index)
+    deletions = m._deletions(doc.paragraphs[index].text_object)
 
     def read(a, b):
         try:
@@ -243,7 +260,8 @@ def _mac_scope(doc, index, on):
             return None
 
     hidden = max(0, end - start - m._u16(raw, len(raw)))
-    a, b = locate_spans(raw, [on], read, start, hidden)[0]
+    a, b = live_place(raw, on, index, read, start, hidden, deletions,
+                      lambda: m._clean(m._visible(doc, index, raw, deletions)[0]))
     return doc.create_range(start=a, end_=b)
 
 

@@ -9,6 +9,18 @@ from ms_word_mcp.tools import _common, comments
 from ms_word_mcp.tools import mac
 
 
+class _NoChanges:
+    """A range's tracked changes: none, as Word says past the last one (-1728)."""
+
+    def __getitem__(self, i):
+        def gone():
+            error = RuntimeError("no such object")
+            error.errornumber = -1728
+            raise error
+        return SimpleNamespace(revision_type=SimpleNamespace(get=gone))
+
+
+
 def answer(impl, *args):
     return json.loads(_common.run(impl, *args))
 
@@ -221,7 +233,8 @@ class _MacDoc:
             def __getitem__(self, i):
                 a, b = doc._starts()[i - 1]
                 return SimpleNamespace(text_object=SimpleNamespace(
-                    start_of_content=_Value(a), end_of_content=_Value(b), content=_Value(doc.text[a:b])))
+                    start_of_content=_Value(a), end_of_content=_Value(b), content=_Value(doc.text[a:b]),
+                    revisions=_NoChanges()))
         return Paragraphs()
 
     def create_range(self, start, end_):
@@ -381,3 +394,23 @@ def test_on_the_mac_a_comment_and_its_replies_are_deleted_through_the_bridge(mac
     out = comments._mac_delete_comments([1], False)
     assert ("DeleteComments", "1") in vba.asked and doc.deleted == []
     assert (out["deleted"], out["left"]) == (2, 1) and "replies" in out["note"]
+
+
+def test_a_comment_goes_on_text_not_marked_deleted(word, make_doc):
+    """Word's Range.Text holds a tracked deletion the paragraph readers leave out."""
+    doc = make_doc("cat and cat")
+    doc.TrackRevisions = True
+    doc.Range(0, 3).Delete()  # the first "cat", now a tracked deletion
+    out = answer(comments._add_comment_impl, 1, "on the cat left", "cat")
+    assert out["on"] == "cat"
+    [c] = doc.Comments.items
+    assert (c.start, c.end) == (8, 11)
+
+
+def test_text_across_a_deletion_is_refused_saying_why(word, make_doc):
+    doc = make_doc("Alpha beta gamma")
+    doc.TrackRevisions = True
+    doc.Range(6, 11).Delete()  # "beta "
+    out = answer(comments._add_comment_impl, 1, "x", "Alpha gamma")
+    assert "runs across text marked as a tracked deletion" in out["error"]
+    assert doc.Comments.Count == 0
