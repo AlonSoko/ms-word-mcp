@@ -10,6 +10,7 @@ tools/_platform.py.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import subprocess
 
@@ -17,6 +18,9 @@ from .documents import OpenDocument, pick_document
 from .worker import Worker
 
 logger = logging.getLogger(__name__)
+
+#: View.MarkupMode, as in backend/com.py (Worker.deletions_inline).
+BALLOON_REVISIONS, MIXED_REVISIONS = 0, 2
 
 BUNDLE_ID = "com.microsoft.Word"
 
@@ -144,6 +148,54 @@ class MacWord(Worker):
                 full = name  # never saved
             out.append(OpenDocument(i, name, full))
         return out
+
+    @contextlib.contextmanager
+    def deletions_inline(self):
+        """Worker.deletions_inline, through the VBA bridge: Word for Mac's
+        scripting has no View.MarkupMode. Without the bridge, nothing is switched."""
+        from . import bridge as _bridge
+
+        view = None
+        try:
+            name = self._call_document_name() if _bridge.enabled() else None
+            if name is not None:
+                from ..tools import _vba
+
+                remote = _vba.Remote(name, "Windows/Item(n1)/View")
+                try:
+                    mode = remote.MarkupMode
+                except _bridge.BridgeError as exc:
+                    if not str(exc).startswith(_bridge.NOT_FOUND):
+                        raise
+                    # a name the tools resolve (no extension, say), not the macros
+                    name = pick_document(self.open_documents(), name).full_name
+                    remote = _vba.Remote(name, "Windows/Item(n1)/View")
+                    mode = remote.MarkupMode
+                if mode == BALLOON_REVISIONS:
+                    remote.MarkupMode = MIXED_REVISIONS
+                    view = remote
+        except Exception:  # noqa: BLE001 - no document, or no bridge: nothing to switch
+            logger.debug("Could not check the view's markup", exc_info=True)
+        try:
+            yield
+        finally:
+            if view is not None:
+                try:
+                    view.MarkupMode = BALLOON_REVISIONS
+                except Exception:  # noqa: BLE001 - the document closed during the call
+                    logger.debug("Could not put the balloons back", exc_info=True)
+
+    def _call_document_name(self) -> str | None:
+        """The name of the document the call works on, or None if none is open.
+
+        The one the call names, or the target, is passed on as it is: the
+        bridge's FindDocument knows a document by its name or full name, so
+        Word's list of documents is asked for only when there is neither."""
+        wanted = self.wanted_document or self.target_full_name
+        if wanted:
+            return wanted
+        docs = self.open_documents()
+        return docs[0].full_name if docs else None
 
     def document(self):
         app = self.get_app()

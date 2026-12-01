@@ -7,6 +7,7 @@ it; only connecting needs pywin32.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 
@@ -14,6 +15,10 @@ from .documents import OpenDocument, pick_document
 from .worker import Worker, WordBusy
 
 logger = logging.getLogger(__name__)
+
+#: View.MarkupMode: wdBalloonRevisions, and wdMixedRevisions (deletions inline,
+#: comments and formatting in balloons). See Worker.deletions_inline.
+BALLOON_REVISIONS, MIXED_REVISIONS = 0, 2
 
 try:  # pragma: no cover - Windows only
     import pythoncom
@@ -108,6 +113,28 @@ class ComWord(Worker):
             time.sleep(min(self.busy_backoff[min(attempt, len(self.busy_backoff) - 1)],
                            remaining))
             attempt += 1
+
+    @contextlib.contextmanager
+    def deletions_inline(self):
+        """Worker.deletions_inline: each window of the call's document."""
+        switched = []
+        try:
+            windows = self.document().Windows
+            for i in range(1, windows.Count + 1):
+                view = windows.Item(i).View
+                if view.MarkupMode == BALLOON_REVISIONS:
+                    view.MarkupMode = MIXED_REVISIONS
+                    switched.append(view)
+        except Exception:  # noqa: BLE001 - no document, or no Word: nothing to switch
+            logger.debug("Could not check the view's markup", exc_info=True)
+        try:
+            yield
+        finally:
+            for view in switched:
+                try:
+                    view.MarkupMode = BALLOON_REVISIONS
+                except Exception:  # noqa: BLE001 - the window closed during the call
+                    logger.debug("Could not put the balloons back", exc_info=True)
 
     def run_call(self, job):
         # One undo step per writing call. Word gathers every change made

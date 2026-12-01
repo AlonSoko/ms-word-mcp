@@ -605,3 +605,24 @@ x64), each repeated in `scripts/live_check.py`.
 | Two shapes at 0 and 150 pt grouped | The group's `Left` reads -999998 (wdShapeLeft): the group sits 0.09 pt left of the margin. At 30 and 180 pt it reads 29.85 | Read as `left`, as on Windows |
 | `ReadingOrder` right to left on a right-aligned paragraph | Alignment stays right (`w:jc` right, `w:bidi` added) | The same |
 | word_get_paragraphs with `detail`, 200 paragraphs, without the bridge | | Stopped at its 40 s limit after 135 to 150 paragraphs; with the bridge 0.9 s |
+
+
+## Tracked deletions shown in balloons (2026-12-02)
+
+Measured on Word for Mac 16.114 and Word for Windows 16.0 (Microsoft 365,
+x64), each repeated in `scripts/live_check.py` (`run_balloon_steps`). Word's
+setting is the window's `View.MarkupMode`: 0 balloons, 1 inline, 2 deletions
+inline with comments and formatting in balloons. Word for Mac's scripting has no
+such property; VBA's (the bridge's) reads and sets it. Word for Mac's new
+windows here were 0, Word for Windows' 2.
+
+| What | Balloons (0) | Inline (1) or mixed (2) |
+|---|---|---|
+| A range holding a tracked deletion, `Range.Text` | The deleted words left out; a range of their positions alone reads empty | The deleted words in it |
+| The deletion's own range, `Revisions(1).Range.Text` | The deleted words | The same |
+| A paragraph deleted whole with tracking on, `Paragraphs.Count` and the paragraphs | Not counted: it reads as the start of the next ("Third", 2 paragraphs instead of 3) | Counted, at its place, its text all marked deleted |
+| Switching `MarkupMode` for a call and back | The document is not changed (no undo step); the window shows deletions inline while the call runs | |
+| The check before each call (Mac, through the bridge) | About 85 ms a call (read, switch, switch back) | About 20 ms a call (read) |
+
+So a call works with deletions inline: `Worker.deletions_inline` switches a
+window in balloons to 2 for the call and back after it, on both platforms.
