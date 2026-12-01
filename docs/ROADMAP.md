@@ -121,8 +121,9 @@ Then, ordered roughly by what the owner stressed.
 4. **Figures and tables, the rest.** A list of
    figures, numbers with the chapter (2.1); splitting cells, sorting, table
    borders one side at a time.
-5. **Japanese typography, the rest.** Tate-chu-yoko. (Removing ruby outright is
-   done: word_remove_ruby.)
+5. ~~**Japanese typography, the rest.**~~ Done: tate-chu-yoko
+   (`horizontal_in_vertical` in word_format_text) and removing ruby outright
+   (word_remove_ruby).
 6. ~~**View.**~~ Done: zoom, fits and view type (word_get_view, word_set_view),
    and edits followed in a second window (View > New Window) while the first
    stays where the user is.
