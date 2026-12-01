@@ -163,6 +163,18 @@ def cell_sides(borders: dict, r: int, c: int, rows: tuple[int, int],
     return out
 
 
+def row_columns(columns: tuple[int, int], cells_in_row) -> tuple[int, int]:
+    """The block's columns in one row: a row with fewer cells than the block is
+    wide (a cell split in another row) ends at its own last cell, whose right
+    side is the block's edge there. `cells_in_row()` is None when Word cannot
+    say (cells merged down a column)."""
+    try:
+        count = cells_in_row()
+    except Exception:  # noqa: BLE001 - Word cannot give the row
+        count = None
+    return columns if not count else (columns[0], min(columns[1], max(count, columns[0])))
+
+
 class FormatCellsInput(TableInput):
     from_row: int = Field(1, ge=1, description="First row (default 1).")
     to_row: int | None = Field(None, ge=1, description="Last row (default: the last).")
@@ -715,7 +727,8 @@ def _format_cells_impl(table, from_row, to_row, from_column, to_column, shading,
         if vertical_alignment is not None:
             cell.VerticalAlignment = VERTICAL[vertical_alignment]
         if borders:
-            refused.update(P.com_apply_borders(cell, cell_sides(borders, r, c, rows, columns)))
+            here = row_columns(columns, lambda: tb.Rows.Item(r).Cells.Count)
+            refused.update(P.com_apply_borders(cell, cell_sides(borders, r, c, rows, here)))
         done += 1
         if first is None:
             first = (r, c, cell)
@@ -1309,7 +1322,8 @@ def _mac_format_cells(table, from_row, to_row, from_column, to_column, shading, 
                                                     vertical_alignment))
             if borders:
                 # `get border` works on a cell (measured on 16.114).
-                refused.update(P.mac_apply_borders(cell, cell_sides(borders, r, c, rows, columns)))
+                here = row_columns(columns, lambda: int(tb.rows[r].count(each=k.cell)))
+                refused.update(P.mac_apply_borders(cell, cell_sides(borders, r, c, rows, here)))
             done += 1
             if first is None:
                 first = (r, c, cell)
