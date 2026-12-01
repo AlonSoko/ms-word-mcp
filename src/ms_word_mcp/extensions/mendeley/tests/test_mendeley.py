@@ -361,7 +361,8 @@ def test_the_secret_free_sign_in_takes_the_token_from_the_fragment(monkeypatch, 
     assert seen["response_type"] == "token" and seen["client_id"] == "12345"
     assert "location.hash" in seen["page"] and "Signed in" in seen["done"]
     assert tok["access_token"] == "tok" and tok["flow"] == "implicit" and "refresh_token" not in tok
-    assert oct(os.stat(W.TOKEN_FILE).st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # Windows has no mode bits: the token is in the user's own profile
+        assert oct(os.stat(W.TOKEN_FILE).st_mode & 0o777) == "0o600"
 
 
 def test_with_no_app_set_the_sign_in_says_how_to_register_one(monkeypatch, tmp_path):
