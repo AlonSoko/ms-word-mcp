@@ -295,6 +295,9 @@ def run_steps(path: str) -> None:
     run_group_steps()
     run_header_shape_steps()
     run_move_anchor_steps()
+    run_content_control_steps()
+    run_unlink_field_steps()
+    run_note_field_steps()
     run_chapter_number_steps()
     run_floating_picture_steps(Path(path).parent)
     run_safety_steps(Path(path).parent)
@@ -2397,6 +2400,215 @@ def run_move_anchor_steps() -> None:
         step("is not moved into the body", shapes._set_shape_impl, "H", {"anchor_to": 1},
              check=lambda o: "moves a shape of the body" in o.get("error", ""))
         step("close the document for moving anchors", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def run_content_control_steps() -> None:
+    """Content controls: inserted, read, changed, locked and deleted."""
+    from ms_word_mcp.tools import content_controls as cc
+
+    other = step("a document for content controls", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    long_tag = "ADDIN_DATA_" + "QUJDRA==" * 2500
+    try:
+        made = step("two paragraphs", text._insert_paragraphs_impl,
+                    [{"text": "Dear reader, the date is here.", "style": "Normal"},
+                     {"text": "שלום עולם", "style": "Normal"}], None, None)
+        if "error" in made:
+            return
+        step("a control right after a word, with a tag and a title",
+             cc._insert_content_control_impl, 1, "21 November", "plain_text", "date-field",
+             "Date", False, False, "the date is", None, "end", None, undo="Insert content control",
+             check=lambda o: (o.get("text"), o.get("tag"), o.get("title"), o.get("type"))
+             == ("21 November", "date-field", "Date", "plain_text"))
+        step("the paragraph reads with it", text._get_paragraphs_impl, 1, 1, False,
+             check=lambda o: o["paragraphs"][0]["text"] == "Dear reader, the date is21 November here.")
+        step("a control with a 20,000-character tag", cc._insert_content_control_impl, 1, "[1]",
+             "rich_text", long_tag, "", False, False, "reader", None, "end", None,
+             undo="Insert content control", check=lambda o: o.get("tag_length") == len(long_tag))
+        step("a control with a Hebrew tag and text", cc._insert_content_control_impl, 2, "טקסט",
+             "rich_text", "תג-עברי", "כותרת", False, False, None, None, "end", None,
+             undo="Insert content control",
+             check=lambda o: (o.get("tag"), o.get("title"), o.get("text")) == ("תג-עברי", "כותרת", "טקסט"))
+        step("three listed in order, the long tag whole on request",
+             cc._list_content_controls_impl, None, 1, 50, True,
+             check=lambda o: o["count"] == 3 and o["controls"][0]["tag"] == long_tag
+             and [c["index"] for c in o["controls"]] == [1, 1, 2])
+        step("only those of a tag prefix", cc._list_content_controls_impl, "date-", 1, 50, False,
+             check=lambda o: o["count"] == 1 and o["controls"][0]["text"] == "21 November")
+        step("its text changed", cc._set_content_control_impl, 1, "date-", "22 November", None,
+             None, None, None, undo="Change content control",
+             check=lambda o: o.get("text") == "22 November" and o.get("tag") == "date-field")
+        step("its contents locked", cc._set_content_control_impl, 1, "date-", None, None, None,
+             True, True, undo="Change content control",
+             check=lambda o: o.get("lock_contents") is True and o.get("lock_control") is True)
+        step("a locked control takes a new text and stays locked", cc._set_content_control_impl,
+             1, "date-", "23 November", None, None, None, None, undo="Change content control",
+             check=lambda o: o.get("text") == "23 November" and o.get("lock_contents") is True)
+        step("a control that is not there", cc._set_content_control_impl, 9, None, "x", None,
+             None, None, None, check=lambda o: "There is no content control 9" in o.get("error", ""))
+        step("a picture of the page", screen._get_page_image_impl, 1, None,
+             check=lambda o: o.get("page") == 1)
+        step("the locked one deleted, its text kept", cc._delete_content_control_impl, 1, "date-",
+             True, undo="Delete content control",
+             check=lambda o: o.get("left") == 2 and o.get("kept_text") == "23 November")
+        step("the Hebrew one deleted with its text", cc._delete_content_control_impl, 2, None,
+             False, undo="Delete content control", check=lambda o: o.get("left") == 1)
+        step("the text reads as it should", text._get_paragraphs_impl, 1, 2, False,
+             check=lambda o: [p["text"] for p in o["paragraphs"]]
+             == ["Dear reader[1], the date is23 November here.", "שלום עולם"])
+        step("a third paragraph, a part of it bold", text._insert_paragraphs_impl,
+             [{"text": "Keep this bold part as it is.", "style": "Normal"}], None, None)
+        step("the part made bold", formatting._format_text_impl, 3, None, "bold part",
+             {"bold": True}, undo="Format text")
+        made = step("a control around text already there", cc._insert_content_control_impl, 3, "",
+                    "rich_text", "wrapped", "", False, False, None, None, "end", "bold part",
+                    undo="Insert content control",
+                    check=lambda o: (o.get("text"), o.get("tag")) == ("bold part", "wrapped"))
+        if "error" not in made:
+            step("its text kept its formatting", cc._list_content_controls_impl, "wrapped", 1, 5,
+                 False, check=lambda o: o["count"] == 1
+                 and _bold(cc.controls("wrapped")[0]["start"], cc.controls("wrapped")[0]["end"]))
+        step("the paragraph reads as before", text._get_paragraphs_impl, 3, 3, False,
+             check=lambda o: o["paragraphs"][0]["text"] == "Keep this bold part as it is.")
+        step("close the document for content controls", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def _bold(start: int, end: int) -> bool:
+    """Whether the text from start to end is bold, read from Word."""
+    doc = backend.word.document()
+    if backend.IS_MACOS:
+        return bool(doc.create_range(start=start, end_=end).font_object.bold.get())
+    return bool(doc.Range(start, end).Font.Bold)
+
+
+def run_unlink_field_steps() -> None:
+    """Fields turned into their text, chosen by type or by what their code holds."""
+    other = step("a document for fields to unlink", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        made = step("three paragraphs", text._insert_paragraphs_impl,
+                    [{"text": "First: ", "style": "Normal"}, {"text": "Second: ", "style": "Normal"},
+                     {"text": "Page ", "style": "Normal"}], None, None)
+        if "error" in made:
+            return
+        for index, code in ((1, 'QUOTE "Alpha"'), (2, 'QUOTE "Beta"'), (3, "PAGE")):
+            step(f"a {code.split()[0]} field in paragraph {index}", fields._insert_field_impl, index,
+                 code, "end", None, undo="Insert field")
+        step("the QUOTE fields made text, the PAGE field kept", fields._unlink_fields_impl, "quote",
+             None, True, undo="Unlink fields",
+             check=lambda o: o.get("unlinked") == 2
+             and [(f["index"], f["text"]) for f in o["fields"]] == [(1, "Alpha"), (2, "Beta")])
+        step("one field left", fields._list_fields_impl, None, None,
+             check=lambda o: [f["kind"] for f in o["fields"]] == ["PAGE"])
+        step("the text is as it was", text._get_paragraphs_impl, 1, 3, False,
+             check=lambda o: [p["text"] for p in o["paragraphs"]] == ["First: Alpha", "Second: Beta", "Page 1"])
+        step("by what the code holds", fields._unlink_fields_impl, None, "PAGE", True,
+             undo="Unlink fields", check=lambda o: o.get("unlinked") == 1)
+        step("none left to unlink is said", fields._unlink_fields_impl, "QUOTE", None, True,
+             check=lambda o: "No field" in o.get("error", ""))
+        step("close the document for fields to unlink", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def _note_field_add(at, code, text_, spans=()):
+    return {"success": True, **fields.note_field_add(at, code, text_, list(spans))}
+
+
+def _field_set(story, begin, code, text_, spans=()):
+    return {"success": True, **fields.field_set(story, begin, code, text_, list(spans))}
+
+
+def _fields_holding(has):
+    return {"success": True, "fields": fields.field_list(has)}
+
+
+for _impl in (_note_field_add, _field_set, _fields_holding):  # one body for both platforms
+    _common.mac_impl(_impl)(_impl)
+del _impl
+
+
+def _footnote_runs(path: str) -> list[tuple[str, bool]]:
+    """(text, italic) of each run in the saved file's footnotes, in order."""
+    import re
+    import zipfile
+
+    with zipfile.ZipFile(path) as z:
+        if "word/footnotes.xml" not in z.namelist():
+            return []
+        xml = z.read("word/footnotes.xml").decode("utf-8")
+    out = []
+    for run in re.findall(r"<w:r[ >].*?</w:r>", xml, re.S):
+        texts = "".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", run))
+        if texts:
+            out.append((texts, bool(re.search(r"<w:i/>|<w:i w:val=\"(?:1|true)\"/>", run))))
+    return out
+
+
+def _note_fields_path() -> str:
+    """Where the notes' test document is saved: on the Mac in Word's own
+    container (no sandbox prompt), elsewhere in the temporary folder."""
+    if sys.platform == "darwin":
+        folder = os.path.expanduser("~/Library/Containers/com.microsoft.Word/Data/Documents/ms-word-mcp-tests")
+    else:
+        folder = os.path.join(tempfile.gettempdir(), "ms-word-mcp-tests")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "note-fields.docx")
+    if os.path.exists(path):
+        os.remove(path)
+    return path
+
+
+def run_note_field_steps() -> None:
+    """A field in a new footnote, and a field's code and formatted result
+    replaced (what Mendeley Desktop's footnote citations need)."""
+    path = _note_fields_path()
+    other = step("a document for fields in notes", documents._create_document_impl, None, path)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    code = 'ADDIN TEST_FIELD {"n":1}'
+    try:
+        made = step("two paragraphs", text._insert_paragraphs_impl,
+                    [{"text": "One.", "style": "Normal"}, {"text": "Two.", "style": "Normal"}], None, None)
+        if "error" in made:
+            return
+        from ms_word_mcp.tools import content_controls as cc
+
+        at = cc.place(1, None, None, "end")
+        step("a field in a new footnote after 'One.'", _note_field_add,
+             at, code, "Smith, Journal of Tests.", [(7, 23, "i")], undo="Insert note field",
+             check=lambda o: o["note"] == 1 and o["story"] == 2)
+        at2 = cc.place(2, None, None, "end")
+        step("another after 'Two.'", _note_field_add, at2, code.replace("1", "2"), "Ibid.",
+             undo="Insert note field", check=lambda o: o["note"] == 2)
+        listed = step("both listed with their notes' numbers", _fields_holding, "TEST_FIELD",
+                      check=lambda o: [(f["story"], f["note"], f["code"], f["result"]) for f in o["fields"]]
+                      == [(2, 1, code, "Smith, Journal of Tests."), (2, 2, code.replace("1", "2"), "Ibid.")])
+        step("the notes read as the fields' text", notes._list_notes_impl, "footnote", 1, 10,
+             check=lambda o: [n["text"] for n in o["notes"]] == ["Smith, Journal of Tests.", "Ibid."])
+        first = listed["fields"][0] if "fields" in listed else {"begin": -1}
+        step("the first field's code and text replaced, italics moved", _field_set,
+             2, first["begin"], code.replace("1", "3"), "Smith, “A Title,” 12.", [(7, 17, "i")],
+             undo="Set field", check=lambda o: o["note"] == 1)
+        step("read back", _fields_holding, "TEST_FIELD",
+             check=lambda o: [(f["note"], f["code"], f["result"]) for f in o["fields"]]
+             == [(1, code.replace("1", "3"), "Smith, “A Title,” 12."), (2, code.replace("1", "2"), "Ibid.")])
+        step("save", documents._save_document_impl)
+        runs = _footnote_runs(path)
+        italic = "".join(t for t, i in runs if i)
+        record("the italics are where the spans put them", italic == "“A Title,”", runs)
+        step("a field that is not there is said", _field_set, 2, 99999, None, "x",
+             check=lambda o: "No field" in o.get("error", ""))
+        step("close the document for fields in notes", documents._close_document_impl, False)
     finally:
         call_document.reset(token)
 
