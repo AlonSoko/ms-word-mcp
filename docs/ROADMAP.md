@@ -128,9 +128,9 @@ Then, ordered roughly by what the owner stressed.
    stops and creating a style on the Mac go through the VBA bridge.
 2. ~~**Lists, the rest.**~~ Picture bullets are done (`picture` in a level of
    word_apply_list).
-3. **Equations, the rest.** Inline equations inside a paragraph,
-   chapter-style numbers (2.1) with STYLEREF. (Editing an equation in place and
-   cross-references to equations are done.)
+3. **Equations, the rest.** Chapter-style numbers (2.1) with STYLEREF.
+   (Editing an equation in place, cross-references to equations and inline
+   equations inside a paragraph are done.)
 4. **Figures and tables, the rest.** Numbers with the chapter (2.1). (A list
    of figures, splitting cells, sorting, and table borders one side at a time
    are done.)
