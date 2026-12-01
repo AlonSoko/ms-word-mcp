@@ -128,12 +128,12 @@ Then, ordered roughly by what the owner stressed.
    stops and creating a style on the Mac go through the VBA bridge.
 2. ~~**Lists, the rest.**~~ Picture bullets are done (`picture` in a level of
    word_apply_list).
-3. **Equations, the rest.** Chapter-style numbers (2.1) with STYLEREF.
-   (Editing an equation in place, cross-references to equations and inline
-   equations inside a paragraph are done.)
-4. **Figures and tables, the rest.** Numbers with the chapter (2.1). (A list
-   of figures, splitting cells, sorting, and table borders one side at a time
-   are done.)
+3. ~~**Equations, the rest.**~~ Done: editing an equation in place,
+   cross-references to equations, inline equations inside a paragraph, and
+   chapter-style numbers (2.1).
+4. ~~**Figures and tables, the rest.**~~ Done: numbers with the chapter (2.1), a
+   list of figures, splitting cells, sorting, and table borders one side at a
+   time.
 5. ~~**Japanese typography, the rest.**~~ Done: tate-chu-yoko
    (`horizontal_in_vertical` in word_format_text) and removing ruby outright
    (word_remove_ruby).
