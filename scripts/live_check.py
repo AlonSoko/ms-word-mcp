@@ -2162,7 +2162,10 @@ def run_group_steps() -> None:
         if "error" in made:
             return
         insert = shapes._insert_shape_impl
-        for name, kind, left in (("A", "rectangle", 0.0), ("B", "oval", 150.0), ("C", "rectangle", 300.0)):
+        # Not at 0: two shapes at the margin's edge group to a hair left of it,
+        # which Word reads as its named position (wdShapeLeft, -999998), and a
+        # named position cannot be moved by a number (measured on Windows).
+        for name, kind, left in (("A", "rectangle", 30.0), ("B", "oval", 180.0), ("C", "rectangle", 330.0)):
             step(f"shape {name}", insert, kind, 1, 100.0, 50.0, {"name": name, "left": left, "top": 20.0},
                  undo="Insert shape", check=lambda o: "error" not in o)
         if backend.IS_MACOS and not _bridge_usable():
@@ -2175,8 +2178,10 @@ def run_group_steps() -> None:
         step("the group is one shape in the list, with its members", shapes._list_shapes_impl, 1, 50,
              check=lambda o: o["count"] == 2 and any(s.get("members") and sorted(s["members"]) == ["A", "B"]
                                                      for s in o["shapes"]))
+        # A group's place reads within a point of its shapes' (the outline's width).
         step("the group moves as one", shapes._set_shape_impl, "Pair", {"dleft": 30.0},
-             undo="Change shape", check=lambda o: o.get("left") == 30.0)
+             undo="Change shape",
+             check=lambda o: isinstance(o.get("left"), float) and abs(o["left"] - 60.0) <= 1.0)
         step("a picture of the grouped shapes", screen._get_page_image_impl, 1, None,
              check=lambda o: o.get("page") == 1)
         step("a shape that is not a group is not ungrouped", shapes._ungroup_shape_impl, "C",
@@ -2663,10 +2668,13 @@ def run_direction_steps() -> None:
         step("reading the style", formatting._get_style_impl, "Normal")
         record("leaves paragraph 1's right to left as it was (Word for Mac reset it when a style's "
                "borders were read through Apple Events)", _directions(1) == [0], _directions(1))
-        step("right to left alone: the flip is said", formatting._set_paragraph_format_impl, 2, None,
-             {"direction": "right_to_left"},
-             check=lambda o: o["paragraphs"][0]["alignment"] == "left"
-             and "side flips" in " ".join(o.get("warnings", [])))
+        # Whether a right-aligned paragraph turns left with its direction differs
+        # from one Word to another (not on Word 16.0.20625 or 16.114 here, where
+        # w:jc stays right): the warning comes when it does, and only then.
+        step("right to left alone: a flip is said when there is one",
+             formatting._set_paragraph_format_impl, 2, None, {"direction": "right_to_left"},
+             check=lambda o: ("side flips" in " ".join(o.get("warnings", [])))
+             == (o["paragraphs"][0]["alignment"] != "right"))
         step("left to right again with an alignment: as asked", formatting._set_paragraph_format_impl, 2,
              None, {"direction": "left_to_right", "alignment": "center"},
              check=lambda o: o["paragraphs"][0]["alignment"] == "center" and "warnings" not in o)
