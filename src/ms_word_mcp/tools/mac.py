@@ -18,6 +18,7 @@ appscript is imported inside the functions, so this module loads anywhere.
 from __future__ import annotations
 
 import os
+import uuid
 import time
 
 from .. import backend
@@ -936,7 +937,9 @@ def _mac_save_pdf(app, doc, path, from_page, to_page, markup):
     if marked and not markup:
         active = screen._mac_active_name(app)
         source = screen._mac_without_markup(app, doc)
-    staged = path if from_page is None else path + ".all.pdf"
+    # Every page goes to a file of this call's own beside the PDF, never to
+    # one that may be there already: it is deleted afterwards.
+    staged = path if from_page is None else f"{path}.{uuid.uuid4().hex}.all.pdf"
     try:
         source.save_as(file_name=staged, file_format=k.format_PDF)
     finally:

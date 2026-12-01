@@ -182,12 +182,29 @@ def unchecked_note(found: dict, whole: bool) -> str | None:
     return note
 
 
-def paragraph_texts(content: str) -> list[dict]:
-    """The document's text in one string, as paragraphs: their text and whether
-    each is a table cell (Word ends a cell and a row with \\r\\x07)."""
+def _pieces(content: str, section_breaks: bool) -> list[str]:
     raw = (content or "").split("\r")
     if raw and raw[-1] == "":
         raw.pop()
+    if not section_breaks:
+        return raw
+    # A section break ends its paragraph with \x0c instead of \r.
+    return [part for piece in raw for part in (re.split(r"(?<=\x0c)(?=.)", piece, flags=re.S)
+                                               if "\x0c" in piece else [piece])]
+
+
+def paragraph_texts(content: str, count: int | None = None) -> list[dict]:
+    """The document's text in one string, as paragraphs: their text and whether
+    each is a table cell (Word ends a cell and a row with \\r\\x07).
+
+    A section break ends a paragraph with \\x0c, where a page break inside a
+    paragraph is the same character: given Word's paragraph count, the text is
+    cut at the \\x0c too when that comes to the count and \\r alone does not."""
+    raw = _pieces(content, False)
+    if count is not None and len(raw) != count:
+        cut = _pieces(content, True)
+        if len(cut) == count:
+            raw = cut
     out = []
     for i, text in enumerate(raw):
         # A cell's end is \r\x07, so the \x07 opens the next piece of text.
@@ -431,7 +448,8 @@ def header_row(read):
 
 def _check_spelling_impl(limit):
     doc = backend.word.document()
-    texts = paragraph_texts(doc.Content.Text)
+    count = doc.Paragraphs.Count
+    texts = paragraph_texts(doc.Content.Text, count)
     spelling = doc.SpellingErrors
     errors = []
     for i in range(1, min(spelling.Count, limit) + 1):
@@ -446,7 +464,6 @@ def _check_spelling_impl(limit):
                for g in (grammar_errors.Item(i)
                          for i in range(1, min(grammar_errors.Count, limit) + 1))]
     lcid = _language(doc.Content)
-    count = doc.Paragraphs.Count
     found = unchecked_paragraphs(texts, lcid, lambda i: _language(doc.Paragraphs.Item(i).Range),
                                  count)
     return spelling_answer(lcid, spelling.Count, errors, grammar_errors.Count, grammar, limit,
@@ -476,7 +493,7 @@ def _set_language_impl(language, start, end):
 def _check_document_impl(limit):
     doc = backend.word.document()
     tables = doc.Tables
-    texts = paragraph_texts(doc.Content.Text)
+    texts = paragraph_texts(doc.Content.Text, doc.Paragraphs.Count)
     lcid = _language(doc.Content)
     parts = {"paragraphs": texts, **_shared_parts(),
              "table_headers": [header_row(lambda i=i: tables.Item(i).Rows.Item(1).HeadingFormat)
@@ -519,7 +536,9 @@ def _mac_paragraph_language(doc, index: int) -> int | None:
 
 
 def _mac_texts(doc) -> list[dict]:
-    return paragraph_texts(doc.text_object.content.get())
+    from . import mac as m
+
+    return paragraph_texts(doc.text_object.content.get(), m._count(doc))
 
 
 def _mac_misspelled(texts: list[dict], limit: int) -> tuple[list[dict], bool]:

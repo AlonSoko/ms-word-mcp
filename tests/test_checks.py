@@ -339,3 +339,12 @@ def test_on_the_mac_words_past_the_cap_are_said_to_be_missing(monkeypatch):
               counts={"spelling error": 1})
     out = checks._mac_check_spelling(50)
     assert out["misspelled"] == [] and "Only the first 2 distinct words" in out["note"]
+
+
+def test_a_section_break_ends_its_paragraph_when_that_comes_to_words_count():
+    """A section break ends a paragraph with \\x0c; a page break inside one is the same
+    character, so the text is cut there only when that comes to Word's count."""
+    whole = "One\r\x0cTODO\rThree\r"
+    assert len(checks.paragraph_texts(whole, 3)) == 3  # a page break: one paragraph
+    cut = checks.paragraph_texts(whole, 4)
+    assert [p["index"] for p in cut if "TODO" in p["text"]] == [3] and len(cut) == 4

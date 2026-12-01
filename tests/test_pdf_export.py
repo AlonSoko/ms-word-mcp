@@ -145,8 +145,19 @@ def test_on_the_mac_a_range_is_taken_out_of_the_whole_pdf(monkeypatch, tmp_path)
     doc, log = _mac(monkeypatch)
     target = tmp_path / "a.pdf"
     assert mac._mac_save_pdf(None, doc, str(target), 2, 3, False) == (2, 3)
-    assert log == [("original", "a.pdf.all.pdf"), ("kept", (2, 3))]
-    assert target.exists() and not (tmp_path / "a.pdf.all.pdf").exists()
+    [(what, staged), kept] = log
+    assert what == "original" and staged.startswith("a.pdf.") and staged.endswith(".all.pdf")
+    assert kept == ("kept", (2, 3))
+    assert target.exists() and sorted(x.name for x in tmp_path.iterdir()) == ["a.pdf"]
+
+
+def test_on_the_mac_a_file_beside_the_pdf_is_never_touched(monkeypatch, tmp_path):
+    """The whole PDF goes to a file of the call's own, deleted afterwards."""
+    doc, log = _mac(monkeypatch)
+    beside = tmp_path / "a.pdf.all.pdf"
+    beside.write_bytes(b"someone's")
+    mac._mac_save_pdf(None, doc, str(tmp_path / "a.pdf"), 2, 3, False)
+    assert beside.read_bytes() == b"someone's"
 
 
 def test_on_the_mac_a_page_past_the_end_is_refused_and_nothing_left(monkeypatch, tmp_path):

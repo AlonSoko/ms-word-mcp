@@ -39,6 +39,10 @@ class Part:
         self.label = label
         self.link_to_previous = Prop(log, f"{label} linked", linked)
         self.text_object = SimpleNamespace(formatted_text=Prop(log, f"{label} text"))
+        self.page_number_options = SimpleNamespace(
+            number_style=Prop(log, f"{label} number style", "arabic"),
+            restart_numbering_at_section=Prop(log, f"{label} restart", False),
+            starting_number=Prop(log, f"{label} start", 1))
 
 
 class Section:
@@ -87,6 +91,22 @@ def test_a_header_of_its_own_is_copied_and_a_linked_one_stays_linked():
     assert ("get_footer primary linked", True) in log
     assert not any(name == "get_footer primary text" for name, _ in log)
 
+
+
+def test_the_last_sections_page_numbering_is_carried():
+    """Set apart from the footer's text: without it a PAGE field starts at 1, in arabic."""
+    log = []
+    original = Section([], SETUP)
+    numbers = original.parts[("get_footer", "primary")].page_number_options
+    numbers.number_style.value, numbers.restart_numbering_at_section.value = "lowercase roman", True
+    numbers.starting_number.value = 5
+    doc = SimpleNamespace(count=lambda each: 2, sections={2: original})
+    copy = SimpleNamespace(count=lambda each: 2, sections={2: Section(log, {n: None for n in SETUP})})
+    screen._carry_last_section(doc, copy)
+    carried = [(n, v) for n, v in log if n.startswith("get_footer primary")
+               and n.endswith(("number style", "restart", "start"))]
+    assert carried == [("get_footer primary number style", "lowercase roman"),
+                       ("get_footer primary restart", True), ("get_footer primary start", 5)]
 
 def test_a_copy_with_another_number_of_sections_is_refused():
     doc = SimpleNamespace(count=lambda each: 2)

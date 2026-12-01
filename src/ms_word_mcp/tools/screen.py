@@ -200,6 +200,8 @@ CARRIED_SETUP = ("orientation", "page_width", "page_height", "top_margin", "bott
                  "left_margin", "right_margin", "gutter", "header_distance", "footer_distance",
                  "lines_page", "chars_line", "layout_mode", "different_first_page_header_footer",
                  "odd_and_even_pages_header_footer")
+#: The last section's page numbering, in the order word_set_page_numbers sets it.
+PAGE_NUMBERING = ("number_style", "restart_numbering_at_section", "starting_number")
 HEADER_KINDS = ("header_footer_primary", "header_footer_first_page", "header_footer_even_pages")
 
 
@@ -249,6 +251,12 @@ def _carry_last_section(doc, copy) -> None:
             if last > 1:
                 theirs.link_to_previous.set(False)
             theirs.text_object.formatted_text.set(mine.text_object)
+    # Page numbering is set apart from the footer's text (word_set_page_numbers):
+    # without it a PAGE field restarts at 1 in arabic numerals in the copy.
+    mine = src.get_footer(index=k.header_footer_primary).page_number_options
+    theirs = dst.get_footer(index=k.header_footer_primary).page_number_options
+    for name in PAGE_NUMBERING:
+        getattr(theirs, name).set(getattr(mine, name).get())
 
 
 def _mac_without_markup(app, doc):
