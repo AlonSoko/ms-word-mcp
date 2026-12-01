@@ -297,6 +297,7 @@ def run_steps(path: str) -> None:
     run_view_steps()
     run_group_steps()
     run_header_shape_steps()
+    run_header_shape_section_steps()
     run_move_anchor_steps()
     run_content_control_steps()
     run_unlink_field_steps()
@@ -2253,6 +2254,33 @@ def run_inline_equation_steps() -> None:
         step("a picture of the page", screen._get_page_image_impl, 1, None,
              check=lambda o: o.get("page") == 1)
         step("close the document for inline equations", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def run_header_shape_section_steps() -> None:
+    """Shapes in the headers of two sections, each answered with its own section."""
+    other = step("a document of two sections", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        step("two paragraphs", text._insert_paragraphs_impl,
+             [{"text": "One.", "style": "Normal"}, {"text": "Two.", "style": "Normal"}], None, None)
+        step("a section break", page._insert_section_break_impl, 1, "next_page")
+        step("section 1's header", page._set_header_footer_impl, "header", "First", "primary", 1,
+             None, None)
+        step("section 2's own header", page._set_header_footer_impl, "header", "Second", "primary",
+             2, None, None)
+        for n in (1, 2):
+            step(f"a shape in section {n}'s header", shapes._insert_shape_impl, "oval", 1, 20.0,
+                 20.0, {"name": f"S{n}", "header_footer": {"part": "header", "which": "primary",
+                                                          "section": n}},
+                 undo="Insert shape", check=lambda o, n=n: (o.get("in") or {}).get("section") == n)
+        step("each listed with its section", shapes._list_shapes_impl, 1, 50,
+             check=lambda o: {x["name"]: (x.get("in") or {}).get("section") for x in o["shapes"]}
+             == {"S1": 1, "S2": 2})
+        step("close the document of two sections", documents._close_document_impl, False)
     finally:
         call_document.reset(token)
 

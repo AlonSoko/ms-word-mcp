@@ -1221,9 +1221,11 @@ def _mac_hf_shapes(doc) -> list[tuple]:
     """(reference, name, (part, which, section)) of each shape in a header or
     footer, in their order (hf_key). A header's `shapes` answers the shapes of
     every header and footer, as on Windows: each is kept once, by where its
-    anchor is, and given the section whose header or footer holds that place
-    (the first, where later ones are linked to it), not the section whose
-    collection happened to list it first."""
+    anchor is, and given the section whose header or footer holds its anchor's
+    paragraph (owning_section), not the section whose collection happened to
+    list it first. Each header and footer counts its places from 0 (measured on
+    16.114), so the place alone cannot tell them apart; its text can.
+    """
     from appscript import k
 
     from . import mac as m
@@ -1239,7 +1241,8 @@ def _mac_hf_shapes(doc) -> list[tuple]:
                 continue
             hf = _mac_hf(sec, part, which)
             text = hf.text_object
-            spans.append(((part, which), text.start_of_content.get(), text.end_of_content.get(), n))
+            spans.append(((part, which), text.start_of_content.get(), text.end_of_content.get(), n,
+                          text.content.get() or ""))
             for i in range(1, int(hf.count(each=k.shape)) + 1):
                 ref = hf.shapes[i]
                 story = MAC_HF_STORIES.get(m._name(ref.anchor.story_type.get()))
@@ -1248,19 +1251,26 @@ def _mac_hf_shapes(doc) -> list[tuple]:
                 if story is None or (name, story, at) in seen:
                     continue
                 seen.add((name, story, at))
-                shapes.append((hf.shapes[name], name, story, at, n))
+                try:
+                    held_by = ref.anchor.paragraphs[1].text_object.content.get() or ""
+                except Exception:  # noqa: BLE001 - told by its place alone
+                    held_by = ""
+                shapes.append((hf.shapes[name], name, story, at, n, held_by))
     found = []
-    for ref, name, story, at, listed_in in shapes:
-        n = owning_section(spans, story, at, listed_in)
+    for ref, name, story, at, listed_in, held_by in shapes:
+        n = owning_section(spans, story, at, listed_in, held_by)
         found.append((hf_key(n, *story, at), ref, name, (*story, n)))
     return [(ref, name, where) for _, ref, name, where in sorted(found, key=lambda x: x[0])]
 
 
-def owning_section(spans: list[tuple], story: tuple, at: int, default: int) -> int:
+def owning_section(spans: list[tuple], story: tuple, at: int, default: int,
+                   paragraph: str = "") -> int:
     """The section whose header or footer of kind `story` (part, which) holds
-    place `at`: `spans` are (story, start, end, section), and a header linked
-    to the one before it covers the same place, so the first section wins."""
-    held = [n for kind, a, b, n in spans if kind == story and a <= at <= b]
+    place `at` and the anchor's paragraph (its text): `spans` are (story,
+    start, end, section, text). A header linked to the one before it is the
+    same header, so the first section that holds it wins."""
+    held = [n for kind, a, b, n, text in spans
+            if kind == story and a <= at <= b and (not paragraph.strip() or paragraph in text)]
     return min(held) if held else default
 
 
