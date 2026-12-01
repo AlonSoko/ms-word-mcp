@@ -298,6 +298,9 @@ def run_steps(path: str) -> None:
     run_content_control_steps()
     run_unlink_field_steps()
     run_note_field_steps()
+    run_direction_steps()
+    run_style_direction_steps()
+    run_complex_language_steps()
     run_chapter_number_steps()
     run_floating_picture_steps(Path(path).parent)
     run_safety_steps(Path(path).parent)
@@ -2611,6 +2614,113 @@ def run_note_field_steps() -> None:
         step("close the document for fields in notes", documents._close_document_impl, False)
     finally:
         call_document.reset(token)
+
+
+def run_direction_steps() -> None:
+    """Right-to-left paragraphs: an alignment given with the direction stays as asked,
+    and a direction alone that flips the side says so (Word keeps a paragraph's
+    start or end alignment when its direction changes)."""
+    other = step("a document for paragraph direction", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        made = step("three Hebrew paragraphs", text._insert_paragraphs_impl,
+                    [{"text": t, "style": "Normal"} for t in ("שלום אחד.", "שלום שתיים.", "שלום שלוש.")],
+                    None, None)
+        if "error" in made:
+            return
+        step("all three aligned right", formatting._set_paragraph_format_impl, 1, 3, {"alignment": "right"},
+             check=lambda o: [p["alignment"] for p in o["paragraphs"]] == ["right"] * 3)
+        step("right to left and right in one call: still right", formatting._set_paragraph_format_impl, 1,
+             None, {"direction": "right_to_left", "alignment": "right"},
+             check=lambda o: o["paragraphs"][0]["alignment"] == "right" and "warnings" not in o)
+        step("reading the style", formatting._get_style_impl, "Normal")
+        record("leaves paragraph 1's right to left as it was (Word for Mac reset it when a style's "
+               "borders were read through Apple Events)", _directions(1) == [0], _directions(1))
+        step("right to left alone: the flip is said", formatting._set_paragraph_format_impl, 2, None,
+             {"direction": "right_to_left"},
+             check=lambda o: o["paragraphs"][0]["alignment"] == "left"
+             and "side flips" in " ".join(o.get("warnings", [])))
+        step("left to right again with an alignment: as asked", formatting._set_paragraph_format_impl, 2,
+             None, {"direction": "left_to_right", "alignment": "center"},
+             check=lambda o: o["paragraphs"][0]["alignment"] == "center" and "warnings" not in o)
+        step("a picture of the page", screen._get_page_image_impl, 1, None,
+             check=lambda o: o.get("page") == 1)
+        step("close the document for paragraph direction", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def run_style_direction_steps() -> None:
+    """A style made right to left: the paragraphs that only have it follow it. Word
+    keeps them as they were, writing the old direction on each, unless the tool gives
+    them the new one (measured on both platforms)."""
+    other = step("a document for a style's direction", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        step("three Hebrew paragraphs in Normal", text._insert_paragraphs_impl,
+             [{"text": t, "style": "Normal"} for t in ("שלום אחד.", "שלום שתיים.", "שלום שלוש.")], None, None)
+        step("Normal right to left", formatting._set_style_impl, "Normal", False, None, None, None,
+             {"direction": "right_to_left"}, None, None, None, None, None, None, None)
+        record("its paragraphs follow it", _directions(3) == [0, 0, 0], _directions(3))
+        step("paragraph 3 left to right of its own", formatting._set_paragraph_format_impl, 3, None,
+             {"direction": "left_to_right"})
+        step("aligned right: right (Word sets it mirrored where the style's direction differs)",
+             formatting._set_paragraph_format_impl, 3, None, {"alignment": "right"},
+             check=lambda o: o["paragraphs"][0]["alignment"] == "right" and "warnings" not in o)
+        step("aligned left: left", formatting._set_paragraph_format_impl, 3, None, {"alignment": "left"},
+             check=lambda o: o["paragraphs"][0]["alignment"] == "left" and "warnings" not in o)
+        step("a picture of the page", screen._get_page_image_impl, 1, None,
+             check=lambda o: o.get("page") == 1)
+        step("close the document for a style's direction", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def _directions(count: int) -> list:
+    """Each paragraph's ReadingOrder (0 right to left), as Word's object model reads it."""
+    if backend.IS_MACOS:
+        from ms_word_mcp.tools import _vba, mac as m
+
+        full = m._full(backend.word.document())
+        return _vba.batch(full, [("get", f"Paragraphs/Item(n{i})/Format", "ReadingOrder")
+                                 for i in range(1, count + 1)])
+    doc = backend.word.document()
+    return [int(doc.Paragraphs.Item(i).Format.ReadingOrder) for i in range(1, count + 1)]
+
+
+def run_complex_language_steps() -> None:
+    """Hebrew and Arabic are complex-script languages: Word keeps them apart from
+    the language of Latin-script text, and a style cannot have them."""
+    other = step("a document for complex-script languages", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        step("a Hebrew and an Arabic paragraph", text._insert_paragraphs_impl,
+             [{"text": "שלום עולם.", "style": "Normal"}, {"text": "مرحبا بالعالم.", "style": "Normal"}],
+             None, None)
+        step("Hebrew marked as Hebrew", checks._set_language_impl, "hebrew", 1, 1,
+             check=lambda o: o.get("language") == "hebrew" and "complex-script" in o.get("note", ""))
+        step("Arabic marked as Arabic", checks._set_language_impl, "arabic", 2, 2,
+             check=lambda o: o.get("language") == "arabic")
+        record("a style refuses Hebrew, saying what to do",
+               _refused(lambda: formatting.SetStyleInput(style="Normal", language="hebrew")),
+               None)
+        step("close the document for complex-script languages", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def _refused(make) -> bool:
+    try:
+        make()
+    except Exception as exc:  # noqa: BLE001 - the input's own refusal
+        return "word_set_language" in str(exc)
+    return False
 
 
 def run_table_steps() -> None:

@@ -267,6 +267,21 @@ def activate_document(document):
     return documents._activate_document_impl(document)
 
 
+#: Word's own folder on the Mac, where its sandbox always lets it create files.
+WORD_FOLDER = os.path.expanduser("~/Library/Containers/com.microsoft.Word/Data/Documents")
+
+
+def _sandbox_refusal(exc: Exception, path: str) -> str | None:
+    """What to do, when Word for Mac refused to create a file (-1708): it is sandboxed,
+    and makes new files only in folders it has been let into (measured: a folder of
+    another app's temporary files, where it had saved before)."""
+    if "-1708" not in str(exc):
+        return None
+    return (f"Word for Mac could not create '{path}' (error -1708): it is sandboxed, and makes new "
+            f"files only in folders it has been let into. Save in Word's own folder ({WORD_FOLDER}), "
+            "or in a folder you have saved to once from Word's Save dialog.")
+
+
 @mac_impl(documents._create_document_impl)
 def create_document(template, save_as):
     if template:
@@ -280,7 +295,17 @@ def create_document(template, save_as):
     doc = app.create_new_document()
     name = doc.name.get()
     if save_as:
-        app.documents[name].save_as(file_name=save_as, file_format=_k().format_document)
+        try:
+            app.documents[name].save_as(file_name=save_as, file_format=_k().format_document)
+        except Exception as exc:  # noqa: BLE001 - a sandbox refusal is said as one
+            why = _sandbox_refusal(exc, save_as)
+            if why is None:
+                raise
+            # Not left open: the target stays where it was, and a step after this one
+            # would edit that document thinking it the new one (seen in an agent's run).
+            app.documents[name].close(saving=_k().no)
+            raise ValueError(why + " Nothing was created: the new document was closed, and "
+                                   "calls without `document` still go to the one they went to.") from exc
         if not os.path.exists(save_as):
             raise RuntimeError(f"Word answered without error, but there is no file at "
                                f"'{save_as}'.")
@@ -810,6 +835,10 @@ def _bridged(doc, path: str, props, spec: dict, refused: dict, got: dict) -> Non
     missing = [p for p in props if p.mac is None and p.com and p.name in spec]
     if not missing:
         return
+    if any(p.name == "direction" for p in missing) and "alignment" in spec:
+        # The direction flips the side the scripting has just set: the alignment
+        # is set again after it (P.direction_first), as on Windows.
+        missing += [p for p in props if p.name == "alignment"]
     why = _vba.usable()
     if why:
         for p in missing:
@@ -821,6 +850,66 @@ def _bridged(doc, path: str, props, spec: dict, refused: dict, got: dict) -> Non
         refused.pop(p.name, None)
     refused.update(P.com_apply(obj, missing, spec))
     got.update(P.com_read(obj, missing))
+
+
+#: Paragraphs read or set in one bridge request.
+DIRECTION_BATCH = 400
+
+
+def _own_directions(full: str) -> list[bool] | None:
+    from . import _vba
+
+    try:
+        return P.own_directions(_vba.Remote(full, "Content").WordOpenXML)
+    except Exception:  # noqa: BLE001 - then nothing can be told apart
+        return None
+
+
+def _style_followers(doc, style_name: str):
+    """Before a style's direction changes: (its direction, the paragraphs in it that
+    follow it: no direction of their own, as the text's XML shows), read in a few
+    bridge requests; None without the bridge."""
+    from . import _vba
+
+    if _vba.usable():
+        return None
+    full = _full(doc)
+    old = _vba.Remote(full, _style_path(style_name, "ParagraphFormat")).ReadingOrder
+    count = _count(doc)
+    own = _own_directions(full)
+    if own is not None and len(own) != count:
+        own = None  # cannot be matched: told apart by direction alone
+    following = []
+    for first in range(1, count + 1, DIRECTION_BATCH):
+        idx = list(range(first, min(count, first + DIRECTION_BATCH - 1) + 1))
+        ops = []
+        for i in idx:
+            ops += [("get", f"Paragraphs/Item(n{i})/Style", "NameLocal"),
+                    ("get", f"Paragraphs/Item(n{i})/Format", "ReadingOrder")]
+        got = _vba.batch(full, ops)
+        following += [i for i, name, order in zip(idx, got[0::2], got[1::2])
+                      if name == style_name and order == old and not (own and own[i - 1])]
+    return old, following
+
+
+def _unpin_direction(doc, style_name: str, pinned, new: int) -> int:
+    """After the style's direction changed: the paragraphs that followed it and that
+    Word for Mac left with the old direction are given the new one. How many."""
+    from . import _vba
+
+    old, following = pinned
+    if old == new or not following:
+        return 0
+    full = _full(doc)
+    stuck = []
+    for at in range(0, len(following), DIRECTION_BATCH):
+        part = following[at:at + DIRECTION_BATCH]
+        got = _vba.batch(full, [("get", f"Paragraphs/Item(n{i})/Format", "ReadingOrder") for i in part])
+        stuck += [i for i, order in zip(part, got) if order == old]
+    for at in range(0, len(stuck), DIRECTION_BATCH):
+        _vba.batch(full, [("let", f"Paragraphs/Item(n{i})/Format", "ReadingOrder", new)
+                          for i in stuck[at:at + DIRECTION_BATCH]])
+    return len(stuck)
 
 
 def _bridged_tabs(doc, path: str, tab_stops) -> tuple[list | None, list[str]]:
@@ -887,6 +976,9 @@ def set_paragraph_format(start, end, paragraph):
     spec = P.given(paragraph, P.PARAGRAPH_NAMES)
     start, end = _span(doc, start, end)
     refused = {}
+    align = [p for p in P.PARAGRAPH_PROPS if p.name == "alignment"]
+    sides = [P.mac_read(doc.paragraphs[i].paragraph_format, align).get("alignment")
+             for i in range(start, min(end, start + 49) + 1)] if "direction" in spec else []
     for i in range(start, end + 1):
         fmt = doc.paragraphs[i].paragraph_format
         refused.update(P.mac_apply(fmt, P.PARAGRAPH_PROPS, spec))
@@ -902,6 +994,12 @@ def set_paragraph_format(start, end, paragraph):
     if "tab_stops" in spec:
         _, tab_warnings = _bridged_tabs(doc, _range_path(span_start, span_end, "ParagraphFormat"),
                                         spec["tab_stops"])
+    if spec.get("alignment") in P.FLIPPED_SIDES:
+        for i in range(start, end + 1):
+            fmt = doc.paragraphs[i].paragraph_format
+            instead = P.mirrored(spec, P.mac_read(fmt, align).get("alignment"))
+            if instead:
+                P.mac_apply(fmt, align, {"alignment": instead})
     out, warnings = [], []
     for i in range(start, min(end, start + 49) + 1):
         fmt = doc.paragraphs[i].paragraph_format
@@ -923,6 +1021,8 @@ def set_paragraph_format(start, end, paragraph):
         info = _info(doc, i)
         out.append({"index": i, "text": info["text"][:80], "style": info["style"],
                     **formatting.paragraph_readback(got, spec)})
+    if sides:
+        warnings += P.direction_flips(spec, sides, [o.get("alignment") for o in out])
     warnings = warnings + tab_warnings
     result = {"success": True, "paragraphs": out}
     if warnings:
@@ -1090,10 +1190,16 @@ def save_document_as(path, overwrite, from_page=None, to_page=None, markup=False
     doc = word.document()
     ext = os.path.splitext(path)[1].lower()
     own = _full(doc)
-    if ext == ".pdf":
-        pages = _mac_save_pdf(word.get_app(), doc, path, from_page, to_page, markup)
-    else:
-        doc.save_as(file_name=path, file_format=getattr(k, SAVE_K[ext]))
+    try:
+        if ext == ".pdf":
+            pages = _mac_save_pdf(word.get_app(), doc, path, from_page, to_page, markup)
+        else:
+            doc.save_as(file_name=path, file_format=getattr(k, SAVE_K[ext]))
+    except Exception as exc:  # noqa: BLE001 - a sandbox refusal is said as one
+        why = _sandbox_refusal(exc, path)
+        if why is None:
+            raise
+        raise ValueError(why + " The document stays as it was.") from exc
     if not os.path.exists(path):
         raise RuntimeError(f"Word answered without error, but there is no file at '{path}'.")
     if ext == ".pdf":
@@ -1196,6 +1302,42 @@ def _mac_style_list(doc, name: str) -> dict | None:
         for i in range(1, count + 1)])
 
 
+#: Word for Mac resets the first paragraph's own formatting (its direction, and with
+#: it its alignment) when a style's borders or shading are read or set through
+#: Apple Events (measured; not through VBA): they go through the bridge only.
+STYLE_BORDERS_NO_BRIDGE = (
+    "A style's borders and shading are read and set on the Mac through ms-word-mcp's VBA bridge "
+    "only: through Word for Mac's scripting, reading or setting them resets the first paragraph's "
+    "own formatting (its direction and alignment; measured). The bridge cannot be used with this "
+    "Word ({why}).")
+
+
+class _BridgedFormat:
+    """A paragraph format reached through the bridge, with what P.com_read_borders,
+    P.com_apply_borders and the shading pair ask of a COM one."""
+
+    def __init__(self, full: str, path: str) -> None:
+        self._full, self._path = full, path
+
+    @property
+    def Borders(self):  # noqa: N802 - COM's name
+        from . import _vba
+
+        full, path = self._full, self._path
+
+        class _Items:
+            def Item(self, code):  # noqa: N802 - COM's name
+                return _vba.Remote(full, f"{path}/Borders/Item(n{code})")
+
+        return _Items()
+
+    @property
+    def Shading(self):  # noqa: N802 - COM's name
+        from . import _vba
+
+        return _vba.Remote(self._full, f"{self._path}/Shading")
+
+
 def _bridged_style(doc, out: dict, kind: str) -> None:
     """What Windows says of a style and Word for Mac's scripting cannot read
     (quick_style, priority, locked; the font's and paragraph's members it
@@ -1249,11 +1391,18 @@ def _describe_mac_style(s, doc=None) -> dict:
         fmt = s.paragraph_format
         out["paragraph"] = {**P.mac_read(fmt, P.PARAGRAPH_PROPS),
                             **P.mac_read_line_spacing(fmt)}
-        borders, shading = P.mac_read_borders(s), P.mac_read_shading(s)
-        if borders:
-            out["paragraph"]["borders"] = borders
-        if shading:
-            out["paragraph"]["shading"] = shading
+        from . import _vba
+
+        why = _vba.usable() if doc is not None else "no document to reach it in"
+        if why:
+            out["paragraph"]["borders_and_shading"] = STYLE_BORDERS_NO_BRIDGE.format(why=why)
+        else:
+            fmt_b = _BridgedFormat(_full(doc), _style_path(s.name_local.get(), "ParagraphFormat"))
+            borders, shading = P.com_read_borders(fmt_b), P.com_read_shading(fmt_b)
+            if borders:
+                out["paragraph"]["borders"] = borders
+            if shading:
+                out["paragraph"]["shading"] = shading
     if doc is not None:
         _bridged_style(doc, out, kind)
     return out
@@ -1382,13 +1531,26 @@ def set_style(style, create, base_style, next_style, font, paragraph, quick_styl
     if font_spec:
         _bridged(doc, _style_path(name, "Font"), P.FONT_PROPS, font_spec, font_refused, {})
     para_refused, tab_warnings = {}, []
+    style_side = None
+    pinned = _style_followers(doc, name) if "direction" in para_spec else None
     if para_spec:
         fmt = s.paragraph_format
+        style_side = P.mac_read(fmt, [p for p in P.PARAGRAPH_PROPS if p.name == "alignment"]).get("alignment")
         para_refused = P.mac_apply(fmt, P.PARAGRAPH_PROPS, para_spec)
         P.mac_apply_line_spacing(fmt, para_spec.get("line_spacing_rule"),
                                  para_spec.get("line_spacing"))
-        para_refused.update(P.mac_apply_borders(s, para_spec.get("borders")))
-        P.mac_apply_shading(s, para_spec.get("shading"))
+        if para_spec.get("borders") or para_spec.get("shading") is not None:
+            from . import _vba
+
+            why = _vba.usable()
+            if why:
+                for key in ("borders", "shading"):
+                    if para_spec.get(key) is not None:
+                        para_refused[key] = STYLE_BORDERS_NO_BRIDGE.format(why=why)
+            else:
+                fmt_b = _BridgedFormat(_full(doc), _style_path(name, "ParagraphFormat"))
+                para_refused.update(P.com_apply_borders(fmt_b, para_spec.get("borders")))
+                P.com_apply_shading(fmt_b, para_spec.get("shading"))
         _bridged(doc, _style_path(name, "ParagraphFormat"), P.PARAGRAPH_PROPS, para_spec,
                  para_refused, {})
         if "tab_stops" in para_spec:
@@ -1410,6 +1572,11 @@ def set_style(style, create, base_style, next_style, font, paragraph, quick_styl
             warnings.append(f"{key} reads back as {described.get(key)!r}, not {value!r}.")
     warnings += P.mismatches(font_spec, described.get("font", {}), font_refused)
     warnings += P.mismatches(para_spec, described.get("paragraph", {}), para_refused)
+    warnings += P.direction_flips(para_spec, [style_side],
+                                  [described.get("paragraph", {}).get("alignment")])
+    if pinned is not None:
+        warnings += P.unpinned_note(
+            _unpin_direction(doc, name, pinned, P.DIRECTIONS[para_spec["direction"]]), name)
     warnings += P.border_mismatches(para_spec, described.get("paragraph", {}))
     warnings += tab_warnings
     if "numbering" not in refused and "numbering" in described:
