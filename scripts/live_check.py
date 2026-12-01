@@ -1076,7 +1076,8 @@ def run_bridge_steps() -> None:
         step("track changes off", revisions._set_track_changes_impl, False, undo="Track changes")
         _bridge_usable()  # loaded on first use
         if step("the bridge is loaded", documents._get_app_info_impl,
-                check=lambda o: o["vba_bridge"] == "on").get("vba_bridge") != "on":
+                check=lambda o: o["vba_bridge"] == "on"
+                and o["vba_bridge_version"] == backend.bridge.VERSION).get("vba_bridge") != "on":
             step("close the document of the bridge", documents._close_document_impl, False)
             return
         timed = {}
