@@ -78,8 +78,10 @@ class _WinApp:
 
             def Add(self, FileName, Install):
                 app.loaded = True
-                item = SimpleNamespace(Name=os.path.basename(FileName),
-                                       Delete=lambda: app.items.remove(item))
+                def delete():
+                    app.items.remove(item)
+                    app.loaded = bool(app.items)
+                item = SimpleNamespace(Name=os.path.basename(FileName), Delete=delete)
                 app.items.append(item)
                 return item
         self.AddIns = AddIns()
@@ -115,6 +117,27 @@ def test_another_version_of_the_template_is_not_used():
     with pytest.raises(bridge.Unavailable, match="version"):
         bridge.Bridge("windows").call(_WinApp(version="0"), "Echo", "a")
 
+
+
+def test_a_bridge_another_server_took_out_is_loaded_again():
+    """Two servers on one Word: the one that stops takes the template out; the
+    other loads it again on its next request, rather than failing."""
+    app, first, second = _WinApp(), bridge.Bridge("windows"), bridge.Bridge("windows")
+    assert first.call(app, "Echo", "a") == ["A"]
+    assert second.call(app, "Echo", "b") == ["B"]
+    second.remove()
+    assert app.items == []
+    assert first.call(app, "Echo", "c") == ["C"] and len(app.items) == 1
+    assert first.state() == "on"
+
+
+def test_word_refusing_a_request_is_not_taken_for_a_missing_bridge():
+    app, vba = _WinApp(), bridge.Bridge("windows")
+    vba.call(app, "Echo", "a")
+    app.Run = lambda macro, what, request: "error\n5\n" + bridge.encode("refused")
+    with pytest.raises(bridge.BridgeError, match="refused"):
+        vba.call(app, "Echo", "a")
+    assert len(app.items) == 1
 
 def _preloaded(version):
     """A Word holding the template already, left by a server that stopped badly."""
@@ -238,6 +261,7 @@ def test_on_the_mac_a_running_word_is_given_the_template_through_a_document_made
     steps = [entry for entry in log if entry[0] != "name"]
     assert steps == [
         ("run", "WordMcpCall", "Ping"),  # not there yet
+        ("run", "WordMcpCall", "Ping"),  # not there yet, under the lock
         ("automation security", "low"), ("open", bridge.NAME, "low"),
         ("automation security", "user's"),
         ("run", "WordMcpInstall", ""),

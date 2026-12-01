@@ -51,31 +51,38 @@ def write_setting(value):
 before = read_setting()
 print("AccessVBOM before:", before)
 write_setting(1)
-pythoncom.CoInitialize()
-word = win32com.client.DispatchEx("Word.Application")
+# The setting is put back whatever fails, starting Word included: left on, it
+# would trust any document's macros with the VBA project of every other.
 try:
-    doc = word.Documents.Add()
-    # VBA's importer wants Windows line ends; the source is kept with LF.
-    import tempfile
+    pythoncom.CoInitialize()
+    word = win32com.client.DispatchEx("Word.Application")
+    try:
+        doc = word.Documents.Add()
+        # VBA's importer wants Windows line ends; the source is kept with LF.
+        import tempfile
 
-    crlf = os.path.join(tempfile.mkdtemp(), "WordMcpBridge.bas")
-    with open(SOURCE, encoding="utf-8") as src, open(crlf, "w", encoding="cp1252", newline="\r\n") as dst:
-        dst.write(src.read())
-    doc.VBProject.VBComponents.Import(crlf)
-    names = [c.Name for c in doc.VBProject.VBComponents]
-    print("modules:", names)
-    if "WordMcpBridge" not in names:
-        raise SystemExit("the module did not import")
-    out = os.path.abspath(OUT)
-    if os.path.exists(out):
-        os.remove(out)
-    doc.SaveAs2(out, 15)  # wdFormatXMLTemplateMacroEnabled
-    doc.Close(0)
+        crlf = os.path.join(tempfile.mkdtemp(), "WordMcpBridge.bas")
+        with open(SOURCE, encoding="utf-8") as src, open(crlf, "w", encoding="cp1252", newline="\r\n") as dst:
+            dst.write(src.read())
+        doc.VBProject.VBComponents.Import(crlf)
+        names = [c.Name for c in doc.VBProject.VBComponents]
+        print("modules:", names)
+        if "WordMcpBridge" not in names:
+            raise SystemExit("the module did not import")
+        out = os.path.abspath(OUT)
+        if os.path.exists(out):
+            os.remove(out)
+        doc.SaveAs2(out, 15)  # wdFormatXMLTemplateMacroEnabled
+        doc.Close(0)
+    finally:
+        try:
+            word.Quit()
+        finally:
+            del word
+            pythoncom.CoUninitialize()
+            # Word writes its security settings back on its way out.
+            time.sleep(3)
 finally:
-    word.Quit()
-    del word
-    pythoncom.CoUninitialize()
-    time.sleep(3)
     write_setting(before)
     print("AccessVBOM after:", read_setting())
 import hashlib

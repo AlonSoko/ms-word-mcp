@@ -7,7 +7,7 @@ reads them inside Word in a fraction of a second. Word for Mac's AppleScript
 also has no comment replies or done state, which VBA has.
 
 The macros are in ``vba/ms-word-mcp-bridge.dotm``, built by Word for Windows
-from ``vba/WordMcpBridge.bas`` (scripts/build_mac_bridge.py). The template is
+from ``vba/WordMcpBridge.bas`` (scripts/build_vba_bridge.py). The template is
 made a global template of the Word the server talks to the first time a call
 needs it, and taken out again when the server stops, so the user's Word is
 left as it was; Word does not load it again by itself at its next start
@@ -166,14 +166,28 @@ class Bridge:
         if self.why_not:
             raise Unavailable(self.why_not)
         if not self.ready:
-            try:
-                self._load(app)
-                self.ready = True
-            except Exception as exc:  # noqa: BLE001 - any failure: read as before
-                self.why_not = privacy_block(exc) or str(exc) or type(exc).__name__
-                logger.warning("The VBA bridge cannot be used; reading as before: %s", self.why_not)
-                raise Unavailable(self.why_not) from exc
-        return parse(self._run(app, what, list(fields)))
+            self._ready(app)
+            return parse(self._run(app, what, list(fields)))
+        try:
+            answer = self._run(app, what, list(fields))
+        except Exception:  # noqa: BLE001 - not Word refusing the request: see below
+            # Another server on the same Word may have taken the template out
+            # as it stopped (the one that stops takes it out, to leave Word as
+            # it was): load it again, once, and ask again.
+            logger.info("The VBA bridge did not answer; loading it again", exc_info=True)
+            self.ready = False
+            self._ready(app)
+            answer = self._run(app, what, list(fields))
+        return parse(answer)
+
+    def _ready(self, app) -> None:
+        try:
+            self._load(app)
+            self.ready = True
+        except Exception as exc:  # noqa: BLE001 - any failure: read as before
+            self.why_not = privacy_block(exc) or str(exc) or type(exc).__name__
+            logger.warning("The VBA bridge cannot be used; reading as before: %s", self.why_not)
+            raise Unavailable(self.why_not) from exc
 
     # -- loading -------------------------------------------------------------------
 
@@ -199,10 +213,22 @@ class Bridge:
             raise RuntimeError(f"Word answered version {version!r} of the bridge, not {VERSION}.")
 
     def _mac_install(self, app) -> None:
-        from appscript import k
-
         if not os.path.isdir(MAC_FOLDER):
             raise RuntimeError(f"Word's folder {MAC_FOLDER} is not there.")
+        # The whole install under the lock other servers take: two installing
+        # at once could each save and put back Word's automation security, and
+        # leave it lower than it was.
+        with _mac_locked():
+            try:
+                if parse(_mac_send(app, "WordMcpCall", ["Ping"])) == [VERSION]:
+                    return  # another server installed it meanwhile
+            except Exception:  # noqa: BLE001 - not there: install it
+                pass
+            self._mac_install_locked(app)
+
+    def _mac_install_locked(self, app) -> None:
+        from appscript import k
+
         shutil.copyfile(TEMPLATE, MAC_TEMPLATE)
         before = _mac_documents(app)
         active = before[0] if before else None
@@ -217,8 +243,7 @@ class Bridge:
         try:
             if not made:
                 raise RuntimeError("Word opened the bridge's template but made no document from it.")
-            with _mac_locked():
-                parse(_mac_send(app, "WordMcpInstall", []))
+            parse(_mac_send(app, "WordMcpInstall", []))
         finally:
             for name in made:
                 _mac_close(app, name)

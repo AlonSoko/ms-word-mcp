@@ -1443,10 +1443,19 @@ def set_style(style, create, base_style, next_style, font, paragraph, quick_styl
                 f"creates one, cannot be used with this Word ({why}). Create it in Word's "
                 "Styles pane, or on Windows, then change it here; or base the look on a "
                 "built-in style such as \"Body Text\" and change that.")
-        base_name = _mac_style_name(_style_object(doc, base_style)) if base_style else ""
+        # A paragraph style is added as paragraph-only (wdStyleTypeParagraphOnly,
+        # 5), with Normal named as its base. Measured on Word for Mac 16.114
+        # (2026-12-01): added as a paragraph style (1), it is a linked style,
+        # and each time its borders or shading are touched (word_get_style
+        # reads them), Word gives every property it does not set itself the
+        # formatting at the user's cursor (in a Title: 28 pt, the heading
+        # font, spacing -0.5 pt). Added as paragraph-only it stays as its base.
+        kind = 5 if create == "paragraph" else formatting._NEW_STYLE_TYPES[create]
+        base_name = _mac_style_name(_style_object(doc, base_style or (
+            "Normal" if create == "paragraph" else "Default Paragraph Font")))
         word = backend.word
         made = word.vba.call(word.get_app(), "AddStyle", encode(_full(doc)), encode(style),
-                             str(formatting._NEW_STYLE_TYPES[create]), encode(base_name or ""))
+                             str(kind), encode(base_name or ""))
         s = _style_object(doc, _vba.decode(made[0]))
     else:
         s = _style_object(doc, style)
