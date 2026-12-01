@@ -177,3 +177,12 @@ def test_closing_the_copy_gives_the_users_document_back():
     copy = SimpleNamespace(close=lambda saving: log.append(f"closed copy, saving {saving}"))
     screen._mac_close_copy(app, copy, "Mine.docx")
     assert log == ["closed copy, saving no", "activated Mine.docx"]
+
+
+def test_a_paragraph_is_found_in_the_copy_where_deleted_ones_have_gone():
+    """Accepting tracked changes takes paragraphs away: it is looked for at or before its index."""
+    copy = {1: "Title\r", 2: "Kept\r", 3: "Target paragraph\r", 4: "After\r"}
+    assert screen.paragraph_in_copy("Target paragraph", 5, 4, copy.get) == 3
+    assert screen.paragraph_in_copy("Target paragraph", 3, 4, copy.get) == 3
+    assert screen.paragraph_in_copy("Gone", 3, 4, copy.get) is None
+    assert screen.paragraph_in_copy("", 2, 4, copy.get) is None  # any empty paragraph: not guessed

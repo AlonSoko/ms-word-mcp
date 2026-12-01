@@ -282,6 +282,26 @@ def _mac_without_markup(app, doc):
     return copy
 
 
+#: How far back a paragraph is looked for in a copy without tracked changes.
+COPY_LOOKBACK = 200
+
+
+def paragraph_in_copy(text: str, index: int, count: int, read) -> int | None:
+    """The paragraph of a copy with its tracked changes accepted that is
+    paragraph `index` of the document: the nearest one at or before `index`
+    with the same text (`text`, as the paragraph readers give it, without its
+    deletions), since accepting only takes paragraphs away. None when it is
+    not found, or when its text is empty and could be any empty paragraph."""
+    from .mac import _clean
+
+    if not text.strip():
+        return None
+    for j in range(min(index, count), max(0, index - COPY_LOOKBACK), -1):
+        if _clean(read(j) or "") == text:
+            return j
+    return None
+
+
 @mac_impl(_get_page_image_impl)
 def _mac_get_page_image(page, paragraph_index):
     import Quartz
@@ -305,10 +325,21 @@ def _mac_get_page_image(page, paragraph_index):
     pdf = os.path.join(folder, f"ms-word-mcp-page-{os.getpid()}.pdf")
     source, active = doc, None
     if int(doc.count(each=k.Word_comment)) or int(doc.count(each=k.revision)):
+        from .mac import _info
+
+        wanted = _info(doc, paragraph_index)["text"] if paragraph_index is not None else None
         active = _mac_active_name(word.get_app())
         source = _mac_without_markup(word.get_app(), doc)
         total = source.text_object.get_range_information(
             information_type=k.number_of_pages_in_document)
+        if wanted is not None:
+            # Its page in the copy, where changes accepted can move it to
+            # another: the copy has lost the paragraphs deleted before it.
+            at = paragraph_in_copy(wanted, paragraph_index, int(source.count(each=k.paragraph)),
+                                   lambda j: source.paragraphs[j].text_object.content.get())
+            if at is not None:
+                page = int(source.paragraphs[at].text_object.get_range_information(
+                    information_type=k.active_end_page_number) or page)
         if page > int(total):
             _mac_close_copy(word.get_app(), source, active)
             raise ValueError(f"There is no page {page} once the comments and tracked "
