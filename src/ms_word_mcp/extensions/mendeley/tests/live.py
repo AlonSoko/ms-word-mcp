@@ -518,6 +518,7 @@ def library_steps(lc):
                     check=lambda o: o["references"][0]["id"] == doc["id"] and "from the Mendeley group" in o["notes"][0])
             ids = [(e["id"], e["itemData"].get("groupId")) for c in M.citations() for e in c["data"]["citationItems"]]
             lc.record("the group's reference keeps its group", (doc["id"], group["id"]) in ids, ids)
+        lc.step("close the document for citing from the library", lc.documents._close_document_impl, False)
     finally:
         lc.call_document.reset(token)
 
