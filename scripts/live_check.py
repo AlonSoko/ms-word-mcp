@@ -150,7 +150,9 @@ def run_steps(path: str) -> None:
           "line_spacing_rule": "exactly", "line_spacing": 18},
          None, None, None, None, undo="Define style",
          check=lambda o: "warnings" not in o and "error" not in o)
-    if sys.platform != "darwin":
+    # Read twice on the Mac: there a style added as a linked one took the
+    # cursor's formatting when its borders were read (word_get_style).
+    for _ in range(2):
         step("the new style takes nothing from where the cursor was",
              formatting._get_style_impl, style,
              check=lambda o: o["style"]["font"].get("character_spacing") == 0
@@ -1056,8 +1058,12 @@ def run_bridge_steps() -> None:
                     keep = ("index", "text", "style", "outline_level", "table", "deleted_text")
                     differ = [(a, b) for a, b in differ
                               if {k: a.get(k) for k in keep} != {k: b.get(k) for k in keep}]
+                # The old read stops itself after 40 s and says so (`complete`
+                # false): the Mac's with detail can (measured, 150 of 200 on
+                # 2026-12-01). What it read is compared.
+                slow_whole = len(slow["paragraphs"]) == 200 or slow.get("complete") is False
                 record(f"the bridge reads as before{' with detail' if detail else ''}",
-                       len(fast["paragraphs"]) == len(slow["paragraphs"]) == 200 and not differ,
+                       len(fast["paragraphs"]) == 200 and slow_whole and not differ,
                        {"paragraphs": [len(fast["paragraphs"]), len(slow["paragraphs"])],
                         "differ": differ[:3], "seconds": [round(timed[(True, detail)], 2),
                                                           round(timed[(False, detail)], 2)]})
