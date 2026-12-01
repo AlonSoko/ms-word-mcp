@@ -75,6 +75,10 @@ def decode(field: str) -> str:
         "utf-16-le", "replace")
 
 
+#: FindDocument's answer (WordMcpBridge.bas) when no open document has the name.
+NOT_FOUND = "No open document is called "
+
+
 class BridgeError(RuntimeError):
     """The macro ran and Word refused what it asked: Word's own message."""
 
@@ -182,7 +186,18 @@ class Bridge:
             self.ready = False
             self._ready(app)
             answer = self._run(app, what, list(fields))
-        return parse(answer)
+        try:
+            return parse(answer)
+        except BridgeError as exc:
+            if str(exc).startswith(NOT_FOUND):
+                # Looked for first, before anything is done: this one request
+                # is done the way it was before the bridge. On Windows a
+                # document never saved and exported to PDF answers an empty
+                # Name and FullName (backend/com.py, names_of), so the macro
+                # cannot find it by the caption the server knows it by.
+                raise Unavailable(f"Word's macros cannot find this document by its name "
+                                  f"({exc})") from None
+            raise
 
     def _present(self, app) -> bool:
         try:

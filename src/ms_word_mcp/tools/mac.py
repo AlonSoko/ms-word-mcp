@@ -852,6 +852,18 @@ def _bridged(doc, path: str, props, spec: dict, refused: dict, got: dict) -> Non
     got.update(P.com_read(obj, missing))
 
 
+def _bridged_read(doc, path: str, props, spec: dict, got: dict) -> None:
+    """Read back, through the VBA bridge, the given properties the scripting
+    lacks, without setting them again: _bridged sets the alignment again after
+    the direction, which would undo a side corrected since."""
+    from . import _vba
+
+    wanted = [p for p in props if p.mac is None and p.com and p.name in spec]
+    if not wanted or _vba.usable():
+        return
+    got.update(P.com_read(_vba.Remote(_full(doc), path), wanted))
+
+
 #: Paragraphs read or set in one bridge request.
 DIRECTION_BATCH = 400
 
@@ -1005,7 +1017,7 @@ def set_paragraph_format(start, end, paragraph):
         fmt = doc.paragraphs[i].paragraph_format
         got = {**P.mac_read(fmt, P.PARAGRAPH_PROPS), **P.mac_read_line_spacing(fmt)}
         here = _bounds(doc, i)
-        _bridged(doc, _range_path(*here, "ParagraphFormat"), P.PARAGRAPH_PROPS, spec, {}, got)
+        _bridged_read(doc, _range_path(*here, "ParagraphFormat"), P.PARAGRAPH_PROPS, spec, got)
         if "tab_stops" in spec and not tab_warnings:
             from . import _vba
 

@@ -517,3 +517,14 @@ def test_the_host_app_is_found_among_the_parents():
 
     got = bridge.host_app()
     assert got is None or (got and "/" not in got)
+
+
+def test_a_document_the_macros_cannot_find_is_done_as_before():
+    """FindDocument looks first, before anything is done: that request falls back."""
+    app, vba = _WinApp(), bridge.Bridge("windows")
+    vba.call(app, "Echo", "a")
+    app.Run = lambda macro, what, request: "error\n5\n" + bridge.encode(
+        "No open document is called Document1")
+    with pytest.raises(bridge.Unavailable, match="cannot find this document"):
+        vba.call(app, "FindReplace", "x")
+    assert vba.state() == "on"  # the bridge is still used for the next request
