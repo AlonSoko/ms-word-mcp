@@ -148,3 +148,20 @@ def test_a_cell_past_the_last_row_is_refused_before_word_picks_one(com_table):
     with pytest.raises(ValueError, match="There is no cell at row 2, column 3"):
         tables._split_cell_impl(1, 2, 3, 1, 2)
     assert all(c.split is None for row in com_table.cells for c in row)
+
+
+def test_a_shorter_rows_last_cell_is_on_the_blocks_right_edge():
+    """One row split to three cells, the others two: the two-cell rows end at column 2."""
+    columns = (1, 3)
+    here = tables.row_columns(columns, lambda: 2)
+    assert here == (1, 2)
+    assert tables.cell_sides({"right": LINE, "inside_vertical": NONE}, 2, 2, (1, 3), here) == {
+        "left": NONE, "right": LINE}
+    assert tables.row_columns(columns, lambda: 3) == (1, 3)
+
+
+def test_a_row_word_cannot_give_keeps_the_blocks_columns():
+    def merged():
+        raise RuntimeError("Cannot access individual rows in this collection")
+    assert tables.row_columns((1, 3), merged) == (1, 3)
+    assert tables.row_columns((2, 3), lambda: 1) == (2, 2)  # never before the block's start

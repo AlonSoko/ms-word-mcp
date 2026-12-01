@@ -381,9 +381,17 @@ def _update_fields_impl(what, start, end):
             ok = f.Update()
             (updated if ok in (True, 1, -1, None) else failed).append(f"{kind} field {i}")
     if what in ("tables_of_contents", "page_numbers", "all") and start is None:
-        # A list of figures is not among TablesOfContents.
+        # A list of figures is not among TablesOfContents. Its field is checked
+        # as any other is: one holding a field that reaches outside the
+        # document (INCLUDETEXT inside it, say) is left as it was. The lists
+        # run in the order of their TOC fields.
         figures = doc.TablesOfFigures
+        codes = [f.Code.Text for f in _fields_in(doc, None, None)
+                 if _kind(f.Code.Text) == "TOC" and is_list_of_figures(f.Code.Text)]
         for i in range(1, figures.Count + 1):
+            if i <= len(codes) and not may_update(codes[i - 1]):
+                skipped.append(active_kind(codes[i - 1]))
+                continue
             try:
                 figures.Item(i).UpdatePageNumbers() if what == "page_numbers" else \
                     figures.Item(i).Update()
@@ -564,9 +572,12 @@ def _mac_update_fields(what, start, end):
         s, e = m._span(doc, start, end)
         lo, hi = m._bounds(doc, s)[0], m._bounds(doc, e)[1]
     updated, failed, skipped = [], [], []
+    figure_codes = []  # the lists of figures' codes, in the order of their fields
     for i, f in enumerate(_mac_fields(doc), start=1):
         code = f.field_code.content.get()
         kind = _kind(code)
+        if kind == "TOC" and is_list_of_figures(code):
+            figure_codes.append(code)
         if lo is not None and not lo <= f.field_code.start_of_content.get() < hi:
             continue
         if what == "numbers" and kind != "SEQ":
@@ -590,6 +601,10 @@ def _mac_update_fields(what, start, end):
         from appscript import k
 
         for i in range(1, int(doc.count(each=k.table_of_figures)) + 1):
+            # Checked as any other field is (above, on Windows).
+            if i <= len(figure_codes) and not may_update(figure_codes[i - 1]):
+                skipped.append(active_kind(figure_codes[i - 1]))
+                continue
             try:
                 doc.tables_of_figures[i].update()
                 updated.append(f"list of figures {i}")
