@@ -140,8 +140,8 @@ Then, ordered roughly by what the owner stressed.
 6. ~~**View.**~~ Done: zoom, fits and view type (word_get_view, word_set_view),
    and edits followed in a second window (View > New Window) while the first
    stays where the user is.
-7. Shapes, the rest. Grouping; shapes in headers and footers; moving a shape to
-   another paragraph.
+7. Shapes, the rest. Shapes in headers and footers; moving a shape to another
+   paragraph. (Grouping is done.)
 
 ## Platforms
 

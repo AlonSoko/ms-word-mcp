@@ -453,3 +453,21 @@ def test_a_corner_radius_is_set_through_idispatch_whichever_way_pywin32_binds():
     shape = SimpleNamespace(Adjustments=SimpleNamespace(_oleobj_=ole))
     shapes.set_adjustment(shape, 1, 0.25)
     assert calls == [(0, 0, shapes.DISPATCH_PROPERTYPUT, False, 1, 0.25)]
+
+
+def test_shapes_to_group_are_two_or_more_and_each_once():
+    from pydantic import ValidationError
+
+    assert shapes.GroupShapesInput(shapes=["A", 2], name="Pair").shapes == ["A", 2]
+    with pytest.raises(ValidationError):
+        shapes.GroupShapesInput(shapes=["A"])
+    with pytest.raises(ValidationError, match="named twice"):
+        shapes.GroupShapesInput(shapes=["A", "A"])
+    with pytest.raises(ValidationError, match="start at 1"):
+        shapes.GroupShapesInput(shapes=[0, 1])
+
+
+def test_ungrouping_says_which_shapes_came_out():
+    out = shapes.ungroup_answer("Pair", ["A", "B"], 3)
+    assert (out["ungrouped"], out["shapes"], out["count"]) == ("Pair", ["A", "B"], 3)
+    assert "not a group" in shapes.NOT_A_GROUP.format(name="C", kind="line")
