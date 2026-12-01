@@ -17,7 +17,8 @@ from pydantic import Field, field_validator, model_validator
 
 from .. import backend
 from . import _props as P
-from ._common import DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, annotations, call, follow
+from ._common import (DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, annotations, call, follow,
+                      local_path)
 from ._word import check_span, clean_text, paragraph, paragraphs_in, span_range
 
 # WdListNumberStyle, by the names the tools take (reference B.2).
@@ -90,7 +91,12 @@ class LevelSpec(Input):
     @field_validator("picture")
     @classmethod
     def _full_path(cls, value):
-        if value is not None and not (os.path.isabs(value) or value[1:3] in (":\\", ":/")):
+        if value is None:
+            return value
+        # First: on Windows even asking whether a file on a network path exists
+        # connects to its server with the user's credentials.
+        value = local_path(value)
+        if not (os.path.isabs(value) or value[1:3] in (":\\", ":/")):
             raise ValueError("picture must be a full path.")
         return value
 
@@ -146,15 +152,18 @@ def _level_spec_defaults(spec: dict) -> dict:
 NO_PICTURE = "There is no picture at '{path}'. Nothing was changed."
 
 
-def picture_warnings(specs: list[dict], kinds: list[str]) -> list[str]:
-    """A warning when a level given a picture did not come out as picture bullets
-    (`kinds`: the list kind of the paragraphs at each such level)."""
+def picture_warnings(specs: list[dict], paragraphs: list[dict]) -> list[str]:
+    """A warning when paragraphs at a level given a picture did not come out as
+    picture bullets. Only those paragraphs count: a list whose paragraphs are
+    all at another level for now has nothing to check yet."""
+    levels = {s["level"] for s in specs if s.get("picture")}
+    kinds = [p.get("list") for p in paragraphs if p.get("level") in levels]
     # In a list of several levels Word calls the list outline numbering, and a
     # bulleted level reads as a bullet (list_kind).
-    if any(s.get("picture") for s in specs) and kinds and \
-            not any(k in ("picture_bullet", "bullet") for k in kinds):
+    if kinds and not all(k in ("picture_bullet", "bullet") for k in kinds):
+        bad = next(k for k in kinds if k not in ("picture_bullet", "bullet"))
         return ["The paragraphs read back as a list of kind "
-                f"{kinds[0]!r}, not picture bullets: Word did not take the picture."]
+                f"{bad!r}, not picture bullets: Word did not take the picture."]
     return []
 
 
@@ -284,7 +293,7 @@ def _apply_list_impl(start, end, levels, level, continue_previous):
     used = paragraph(doc, start).Range.ListFormat.ListTemplate
     described = [describe_level(used.ListLevels.Item(s["level"])) for s in specs]
     warnings = [f"{key} was refused: {why}" for key, why in refused.items()]
-    warnings += picture_warnings(specs, [p.get("list") for p in out])
+    warnings += picture_warnings(specs, out)
     for spec, got in zip(specs, described):
         for key in ("bullet", "number_format", "number_position", "text_position",
                     "start_at"):

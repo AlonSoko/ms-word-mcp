@@ -1278,7 +1278,7 @@ def apply_list(start, end, levels, level, continue_previous):
     used = doc.paragraphs[start].text_object.list_format.list_template
     described = [_mac_describe_level(used.list_levels[s["level"]], s["level"]) for s in specs]
     warnings = [f"{key} was refused: {why}" for key, why in refused.items()]
-    warnings += lists.picture_warnings(specs, [p.get("list") for p in out])
+    warnings += lists.picture_warnings(specs, out)
     for spec, got in zip(specs, described):
         for key in ("bullet", "number_format", "number_position", "text_position",
                     "start_at"):
