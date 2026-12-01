@@ -218,13 +218,16 @@ def check_spans(text: str, spans: list[str]) -> None:
         cursor = at + len(span)
 
 
-def ruby_to_drop(raw: str, codes: list[str], spans: list[str]) -> list[tuple[int, str]]:
+def ruby_to_drop(raw: str, codes: list[str], spans: list[str],
+                 deleted: list[bool] | None = None) -> list[tuple[int, str]]:
     """Which ruby fields give way to `spans`: (place among `codes`, its word) of each.
 
     `raw` is the paragraph's text, with a \\x15 for each ruby word, and `codes`
     its field codes in order. The spans are checked against the text as it
     will be once those fields are plain text, so a request that cannot be
-    carried out is refused before any reading is taken off.
+    carried out is refused before any reading is taken off. A field in a
+    tracked deletion (`deleted`) stays: made plain text, its word would be
+    written back as text no longer deleted.
     """
     wanted = Counter(spans)
     found = []
@@ -232,7 +235,7 @@ def ruby_to_drop(raw: str, codes: list[str], spans: list[str]) -> list[tuple[int
         got = ruby_of(code)
         if got is None:
             continue
-        if wanted[got[0]] > 0:
+        if wanted[got[0]] > 0 and not (deleted and deleted[i]):
             wanted[got[0]] -= 1
             found.append((i, got[0]))
             raw = raw.replace("\x15", got[0], 1)

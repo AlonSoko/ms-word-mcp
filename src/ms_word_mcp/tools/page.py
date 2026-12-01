@@ -25,8 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .. import backend
 from ._common import READ_ONLY, WRITES, Input, annotations, call, error_text, follow, mac_impl, mac_with_active
 from ._word import (
-    ALIGNMENTS, ALIGNMENT_NAMES, clean_text, locate_spans, paragraph, paragraph_info,
-    ruby_of, ruby_to_drop, with_ruby)
+    ALIGNMENTS, ALIGNMENT_NAMES, _field_codes, clean_text, deletion_spans, inside_spans,
+    locate_spans, paragraph, paragraph_info, ruby_of, ruby_to_drop, with_ruby)
 
 WD_FIELD_EMPTY = -1
 ORIENTATIONS = {"portrait": 0, "landscape": 1}  # WdOrientation
@@ -383,14 +383,21 @@ def rubies_in(codes: list[str]) -> list[str]:
 def in_text_order(text: str, words: list[str]) -> list[str]:
     """The words in the order they come in `text`, the paragraph's text with
     its ruby words in place: taking readings off asks no order of its caller.
-    A word named twice takes its next place; one not there goes last, to be
-    refused as word_add_ruby refuses it."""
-    places, taken = [], {}
-    for w in words:
-        at = text.find(w, taken.get(w, 0))
-        taken[w] = (at + len(w)) if at >= 0 else taken.get(w, 0)
-        places.append(at if at >= 0 else len(text) + 1)
-    return [w for _, w in sorted(zip(places, words), key=lambda x: x[0])]
+    Each word takes the first place no other word has taken, the longer words
+    first, so "東" and "東京" in "東京と東" are each found where they are
+    apart. A word not there goes last, to be refused as word_add_ruby
+    refuses it."""
+    taken: list[tuple[int, int]] = []
+    places = {}
+    for i in sorted(range(len(words)), key=lambda i: -len(words[i])):
+        w = words[i]
+        at = text.find(w)
+        while at >= 0 and any(a < at + len(w) and at < b for a, b in taken):
+            at = text.find(w, at + 1)
+        if at >= 0:
+            taken.append((at, at + len(w)))
+        places[i] = at if at >= 0 else len(text) + 1
+    return [words[i] for i in sorted(range(len(words)), key=lambda i: (places[i], i))]
 
 
 def removed_answer(info: dict, texts: list[str], removed: list[str]) -> dict:
@@ -410,8 +417,11 @@ def _drop_ruby(doc, p, spans) -> list[str]:
     rng = p.Range
     fields = rng.Fields
     items = [fields.Item(i) for i in range(1, fields.Count + 1)]
+    gone = deletion_spans(rng)
     found = ruby_to_drop(clean_text(rng.Text), [f.Code.Text for f in items],
-                         [s["text"] for s in spans])
+                         [s["text"] for s in spans],
+                         [bool(gone) and inside_spans(f.Code.Start, f.Code.End, gone)
+                          for f in items])
     for i, base in reversed(found):
         at = items[i].Code.Start - 1  # the field's begin mark
         items[i].Delete()
@@ -455,12 +465,12 @@ def _add_ruby_impl(index, spans, alignment, size):
 def _remove_ruby_impl(index, texts):
     doc = backend.word.document()
     p = paragraph(doc, index)
-    fields = p.Range.Fields
-    have = rubies_in([fields.Item(i).Code.Text for i in range(1, fields.Count + 1)])
+    codes = _field_codes(p.Range)
+    # A reading on a word in a tracked deletion stays with it (ruby_to_drop).
+    have = rubies_in([code for code, gone in codes if not gone])
     if not have:
         raise ValueError(NO_RUBY.format(index=index))
-    plain, _ = with_ruby(clean_text(p.Range.Text),
-                         [fields.Item(i).Code.Text for i in range(1, fields.Count + 1)])
+    plain, _ = with_ruby(clean_text(p.Range.Text), [code for code, _ in codes])
     wanted = have if texts is None else in_text_order(plain, texts)
     removed = _drop_ruby(doc, p, [{"text": t} for t in wanted])
     p = paragraph(doc, index)
@@ -688,13 +698,23 @@ def _mac_set_page_numbers(section, style, start_at, continue_previous):
                     "(word_set_header_footer)."}
 
 
-def _mac_drop_ruby(doc, index, spans) -> list[str]:
+def _mac_field_codes(rng) -> tuple[list[str], list[bool]]:
+    """A text range's field codes, and whether a tracked deletion covers each."""
     from appscript import k
 
+    from . import mac as m
+
+    spans = m._deletions(rng)
+    codes = [rng.fields[i].field_code for i in range(1, int(rng.count(each=k.field)) + 1)]
+    return ([c.content.get() for c in codes],
+            [bool(spans) and inside_spans(c.start_of_content.get(), c.end_of_content.get(), spans)
+             for c in codes])
+
+
+def _mac_drop_ruby(doc, index, spans) -> list[str]:
     rng = doc.paragraphs[index].text_object
-    codes = [rng.fields[i].field_code.content.get()
-             for i in range(1, int(rng.count(each=k.field)) + 1)]
-    found = ruby_to_drop(clean_text(rng.content.get()), codes, [s["text"] for s in spans])
+    codes, gone = _mac_field_codes(rng)
+    found = ruby_to_drop(clean_text(rng.content.get()), codes, [s["text"] for s in spans], gone)
     for i, base in reversed(found):
         at = rng.fields[i + 1].field_code.start_of_content.get() - 1  # the field's begin mark
         rng.fields[i + 1].delete()
@@ -740,16 +760,14 @@ def _mac_add_ruby(index, spans, alignment, size):
 
 @mac_impl(_remove_ruby_impl)
 def _mac_remove_ruby(index, texts):
-    from appscript import k
-
     from . import mac as m
 
     doc = backend.word.document()
     m._para(doc, index)
     rng = doc.paragraphs[index].text_object
-    codes = [rng.fields[i].field_code.content.get()
-             for i in range(1, int(rng.count(each=k.field)) + 1)]
-    have = rubies_in(codes)
+    codes, gone = _mac_field_codes(rng)
+    # A reading on a word in a tracked deletion stays with it (ruby_to_drop).
+    have = rubies_in([c for c, g in zip(codes, gone) if not g])
     if not have:
         raise ValueError(NO_RUBY.format(index=index))
     plain, _ = with_ruby(clean_text(rng.content.get()), codes)

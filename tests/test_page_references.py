@@ -136,3 +136,16 @@ def test_words_to_take_ruby_off_are_put_in_the_order_they_come():
     assert page.in_text_order(text, ["仮名", "漢字"]) == ["漢字", "仮名"]
     assert page.in_text_order(text, ["漢字", "仮名", "漢字"]) == ["漢字", "仮名", "漢字"]
     assert page.in_text_order(text, ["ない", "仮名"]) == ["仮名", "ない"]
+
+
+def test_words_that_overlap_are_each_found_where_they_are():
+    """"東" and "東京" in "東京と東": each its own place, whichever is named first."""
+    assert page.in_text_order("東京と東", ["東", "東京"]) == ["東京", "東"]
+    assert page.in_text_order("東京と東", ["東京", "東"]) == ["東京", "東"]
+
+
+def test_a_reading_on_a_deleted_word_stays():
+    """Made plain text, a deleted word would be written back as text no longer deleted."""
+    codes = [_ruby("漢字", "かんじ"), _ruby("漢字", "かんじ")]
+    assert ruby_to_drop("\x15と\x15", codes, ["漢字"], [True, False]) == [(1, "漢字")]
+    assert ruby_to_drop("\x15と\x15", codes, ["漢字"], [False, False]) == [(0, "漢字")]

@@ -413,6 +413,18 @@ def run_remove_ruby_steps() -> None:
         step("the paragraph reads as plain text", text._get_paragraphs_impl, 1, 1, False,
              check=lambda o: o["paragraphs"][0]["text"] == "漢字と仮名と読み方。"
              and not o["paragraphs"][0].get("ruby"))
+        step("ruby again, then the paragraph rewritten while tracking", page._add_ruby_impl, 1,
+             [{"text": "漢字", "ruby": "かんじ"}], "center", None, undo="Add ruby")
+        step("tracking on, for a deletion", revisions._set_track_changes_impl, True,
+             undo="Track changes")
+        step("the old text, ruby and all, now a deletion", text._set_paragraph_text_impl, 1,
+             "新しい文。", undo="Set paragraph")
+        step("tracking off again", revisions._set_track_changes_impl, False, undo="Track changes")
+        step("a reading on deleted text is not taken off", page._remove_ruby_impl, 1, None,
+             check=lambda o: "has no ruby" in o.get("error", ""))
+        step("the deletion is still a deletion", text._get_paragraphs_impl, 1, 1, False,
+             check=lambda o: o["paragraphs"][0]["text"] == "新しい文。"
+             and o["paragraphs"][0].get("deleted_text") == "漢字と仮名と読み方。")
         step("close the document for removing ruby", documents._close_document_impl, False)
     finally:
         call_document.reset(token)
