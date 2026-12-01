@@ -17,7 +17,8 @@ from pydantic import Field, model_validator
 from .. import backend
 from . import _common
 from ._common import READ_ONLY, WRITES, Input, Trimmed, annotations, call, follow, mac_impl, mac_with_active
-from ._word import check_span, clean_text, locate_spans, paragraph, span_range
+from ._word import (check_span, clean_text, locate_spans, paragraph, resolve_style, span_range,
+                    style_name)
 
 WD_FIELD_EMPTY = -1
 REFERENCE_KINDS = ("REF", "PAGEREF")
@@ -117,16 +118,25 @@ class InsertTocInput(Input):
         return self
 
 
-def toc_is_empty(inner_fields: int, hyperlinks: bool, page_numbers: bool, headings) -> bool:
+def toc_is_empty(inner_fields: int, hyperlinks: bool, page_numbers: bool, headings,
+                 entry_styled=lambda: False) -> bool:
     """Whether a table of contents lists nothing. Word then fills it with a
     sentence of its own in its own language ("No table of contents entries
     found."), which reads as one entry. A real entry holds a HYPERLINK field
     (\\h) or a PAGEREF field (its page number); the sentence holds none
     (measured on both platforms). Without either switch the entries hold no
-    field either, so Word's heading list (`headings()`, its count) decides."""
+    field either. Word's heading list (`headings()`, its count) then decides,
+    but it leaves out a paragraph given an outline level directly, which the
+    table lists (\\u): so does `entry_styled()`, whether its first paragraph
+    is in a TOC style, as an entry is and Word's sentence, in Normal, is not
+    (measured on Word for Mac 16.114)."""
     if hyperlinks or page_numbers:
         return inner_fields == 0
-    return inner_fields == 0 and headings() == 0
+    return inner_fields == 0 and headings() == 0 and not entry_styled()
+
+
+#: The built-in TOC 1 to TOC 9 styles, by their English names.
+TOC_STYLES = [f"toc {i}" for i in range(1, 10)]
 
 
 def _toc_summary(doc, field) -> dict:
@@ -176,7 +186,9 @@ def _insert_toc_impl(after, before, upper_level, lower_level, hyperlinks, page_n
     field.Update()
     summary = _toc_summary(doc, field)
     if toc_is_empty(field.Result.Fields.Count, hyperlinks, page_numbers,
-                    lambda: len(doc.GetCrossReferenceItems(WD_REF_TYPE_HEADING) or ())):
+                    lambda: len(doc.GetCrossReferenceItems(WD_REF_TYPE_HEADING) or ()),
+                    lambda: style_name(field.Result.Paragraphs(1).Style)
+                    in {resolve_style(doc, n).NameLocal for n in TOC_STYLES}):
         summary = {**summary, "entries": 0, "first_entries": []}
     follow(doc, field.Result)
     result = {"success": True, "index": at, **summary,
@@ -407,7 +419,10 @@ def _mac_insert_toc(after, before, upper_level, lower_level, hyperlinks, page_nu
              if x.strip()]
     if toc_is_empty(int(f.result_range.count(each=k.field)), hyperlinks, page_numbers,
                     lambda: len(doc.get_cross_reference_items(
-                        reference_type=k.reference_type_heading) or [])):
+                        reference_type=k.reference_type_heading) or []),
+                    lambda: f.result_range.paragraphs[1].style.name_local.get()
+                    in {doc.Word_styles[m._style_value(doc, n)].name_local.get()
+                        for n in TOC_STYLES}):
         lines = []
     result = {"success": True, "index": at,
               "code": (f.field_code.content.get() or "").strip(), "entries": len(lines),

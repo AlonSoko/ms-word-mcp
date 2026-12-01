@@ -1339,6 +1339,19 @@ def run_toc_empty_steps() -> None:
                  fields._insert_toc_impl, 0, None, 1, 3, hyperlinks, page_numbers, None, None,
                  undo="Insert table of contents",
                  check=lambda o: o.get("entries") == 0 and "lists no headings" in o["warnings"][0])
+        made = step("a Normal paragraph given outline level 2", text._insert_paragraphs_impl,
+                    [{"text": "Outlined body", "style": "Normal"}], None, None)
+        if "error" not in made:
+            at = made["inserted"][0]["index"]
+            step("its outline level", formatting._set_paragraph_format_impl, at, None,
+                 {"outline_level": "2"})
+            step("a table without hyperlinks or page numbers lists it, without a warning",
+                 fields._insert_toc_impl, None, None, 1, 3, False, False, None, None,
+                 undo="Insert table of contents",
+                 check=lambda o: o.get("entries") == 1 and "warnings" not in o
+                 and o["first_entries"][0].startswith("Outlined body"))
+            step("back to body text", formatting._set_paragraph_format_impl, at, None,
+                 {"outline_level": "body_text"})
         step("a heading", text._insert_paragraphs_impl, [{"text": "Chapter", "style": "Heading 1"}],
              None, None)
         for hyperlinks, page_numbers in ((True, True), (False, False)):

@@ -123,3 +123,10 @@ def test_updating_all_updates_them_when_allowed(make_doc, monkeypatch):
 def test_an_empty_table_of_contents_is_told_from_one_with_entries(inner, hyperlinks, page_numbers,
                                                                   headings, empty):
     assert fields.toc_is_empty(inner, hyperlinks, page_numbers, lambda: headings) is empty
+
+
+def test_a_paragraph_given_an_outline_level_is_an_entry():
+    """Word's heading list leaves it out; the table lists it (\\u), in a TOC style,
+    where Word's own sentence is in Normal."""
+    assert fields.toc_is_empty(0, False, False, lambda: 0, lambda: True) is False
+    assert fields.toc_is_empty(0, False, False, lambda: 0, lambda: False) is True
