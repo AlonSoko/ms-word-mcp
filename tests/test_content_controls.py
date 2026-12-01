@@ -1,5 +1,7 @@
 """Content controls: the bridge's wire format, how a control is answered, and the inputs."""
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -39,3 +41,15 @@ def test_around_takes_text_already_there_alone():
     for extra in ({"text": "x"}, {"after": "y"}, {"before": "y"}):
         with pytest.raises(ValidationError, match="around"):
             cc.InsertContentControlInput(index=1, around="bold part", **extra)
+
+
+def test_a_pipe_goes_encoded_so_it_never_splits_an_answer():
+    """Codex, on #46: a title "A|B" read as it was shifted the fields after it,
+    and a field QUOTE "A|B" made field_list() fail."""
+    from ms_word_mcp.tools.content_controls import unwire, wire
+
+    for text in ("A|B", 'QUOTE "A|B"', "|"):
+        assert wire(text).startswith("e:") and unwire(wire(text)) == text
+    assert wire("plain") == "r:plain"
+    src = (Path(__file__).parents[1] / "src/ms_word_mcp/backend/vba/WordMcpBridge.bas").read_text()
+    assert "AscW(Mid$(s, i, 1)) = 124" in src  # the macros encode it on their way out too

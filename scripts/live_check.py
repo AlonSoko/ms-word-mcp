@@ -300,6 +300,8 @@ def run_steps(path: str) -> None:
     run_header_shape_section_steps()
     run_move_anchor_steps()
     run_content_control_steps()
+    run_bridge_pipe_steps()
+    run_caption_steps()
     run_unlink_field_steps()
     run_note_field_steps()
     run_direction_steps()
@@ -2787,6 +2789,74 @@ def _refused(make) -> bool:
     except Exception as exc:  # noqa: BLE001 - the input's own refusal
         return "word_set_language" in str(exc)
     return False
+
+
+def run_bridge_pipe_steps() -> None:
+    """A "|" in what the bridge reads back (a content control's title, text and
+    tag; a field's code and result) goes encoded: it separates an answer's fields
+    (Codex, on #46)."""
+    from ms_word_mcp.tools import content_controls as cc
+
+    other = step("a document for pipes", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        step("two paragraphs", text._insert_paragraphs_impl,
+             [{"text": "Control: ", "style": "Normal"}, {"text": "Field: ", "style": "Normal"}], None, None)
+        step("a control whose title, text and tag hold a pipe", cc._insert_content_control_impl, 1, "x|y",
+             "rich_text", "t|1", "A|B", False, False, None, None, "end", None, undo="Insert content control")
+        step("read back as written", cc._list_content_controls_impl, None, 1, 10, True,
+             check=lambda o: [(c.get("title"), c.get("text"), c.get("tag")) for c in o.get("controls", [])]
+             == [("A|B", "x|y", "t|1")])
+        step('a field QUOTE "A|B"', fields._insert_field_impl, 2, 'QUOTE "A|B"', "end", None,
+             undo="Insert field")
+        step("listed whole", fields._list_fields_impl, None, None,
+             check=lambda o: any("A|B" in f.get("code", "") for f in o.get("fields", [])))
+        step("and turned into its text", fields._unlink_fields_impl, "QUOTE", None, True,
+             undo="Unlink fields", check=lambda o: o.get("unlinked") == 1)
+        step("the paragraph reads it", text._get_paragraphs_impl, 2, 2, False,
+             check=lambda o: o["paragraphs"][0]["text"] == "Field: A|B")
+        step("close the document for pipes", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def run_caption_steps() -> None:
+    """Windows: a document never saved and exported to a PDF answers an empty Name
+    and FullName; the bridge finds it by its window's caption, as the server names
+    it (Codex, on #47)."""
+    if backend.IS_MACOS:
+        return
+    from ms_word_mcp.tools import _vba
+
+    other = step("a document never saved", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        step("a paragraph", text._insert_paragraphs_impl, [{"text": "Find me here.", "style": "Normal"}],
+             None, None)
+        pdf = os.path.join(tempfile.gettempdir(), "ms-word-mcp-caption.pdf")
+        step("exported to a PDF", documents._save_document_as_impl, pdf, True,
+             check=lambda o: o.get("bytes", 0) > 0)
+        from ms_word_mcp.backend.com import names_of
+
+        name = names_of(backend.word.document())[1]
+        try:
+            got = _vba.Remote(name, "Content").Text
+            record(f"the bridge finds it by its caption ({name!r})", "Find me here." in got, got)
+        except Exception as exc:  # noqa: BLE001 - the step's own failure
+            record(f"the bridge finds it by its caption ({name!r})", False, str(exc))
+        step("find and replace works on it", text._find_replace_impl, "Find", "Found", False, False, False,
+             undo="Find and replace", check=lambda o: o.get("replaced") == 1)
+        try:
+            os.remove(pdf)
+        except OSError:
+            pass
+        step("close the document never saved", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
 
 
 def run_table_steps() -> None:

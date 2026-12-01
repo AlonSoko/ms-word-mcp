@@ -37,10 +37,11 @@ NO_CONTROL = "There is no content control {nth}: the document has {count}{which}
 
 def wire(text: str) -> str:
     """As the bridge's macros read a tag, title or text: plain ASCII as it is
-    ("r:"), anything else as UTF-16 codes ("e:")."""
+    ("r:"), anything else, and a "|" (which separates an answer's fields), as
+    UTF-16 codes ("e:")."""
     from ..backend.bridge import encode
 
-    if all(32 <= ord(c) <= 126 for c in text):
+    if all(32 <= ord(c) <= 126 and c != "|" for c in text):
         return "r:" + text
     return "e:" + encode(text)
 
