@@ -119,26 +119,47 @@ def language_note(lcid: int | None) -> str | None:
     return None
 
 
-def unchecked_paragraphs(texts: list[dict], lcid, language_of) -> dict:
+def unchecked_paragraphs(texts: list[dict], lcid, language_of, count: int | None = None) -> dict:
     """Which paragraphs Word never checks: {"paragraphs", "language", "complete"}.
 
     When the whole text is one language, that settles it. A document holding
     several (English and Japanese, say) answers wdUndefined as a whole, and text
     in a custom locale hides behind it, so each paragraph with text is asked,
-    `language_of(index)`, up to MAX_LANGUAGE_READS of them."""
-    written = [p for p in texts if _printable(p["text"]).strip()]
+    `language_of(index)`, up to MAX_LANGUAGE_READS of them, and only paragraphs
+    Word has (`count`): the text split at its marks can run past Word's count
+    (numbered_from_text). "languages" keeps what each one read answered."""
+    written = [p for p in texts if _printable(p["text"]).strip()
+               and (count is None or p["index"] <= count)]
     if lcid is not None and lcid != MIXED:
         return {"paragraphs": [p["index"] for p in written] if unchecked(lcid) else [],
-                "language": lcid, "complete": True}
-    found, code = [], None
+                "language": lcid, "complete": True, "languages": {}}
+    found, code, languages = [], None, {}
     for read, p in enumerate(written):
         if read >= MAX_LANGUAGE_READS:
-            return {"paragraphs": found, "language": code, "complete": False}
+            return {"paragraphs": found, "language": code, "complete": False,
+                    "languages": languages}
         got = language_of(p["index"])
+        languages[p["index"]] = got
         if unchecked(got):
             found.append(p["index"])
             code = code or got
-    return {"paragraphs": found, "language": code, "complete": True}
+    return {"paragraphs": found, "language": code, "complete": True, "languages": languages}
+
+
+def english(lcid) -> bool:
+    """Whether a language ID is one of English's (its primary language, 0x09)."""
+    return isinstance(lcid, int) and lcid != MIXED and lcid & 0x3FF == 0x09
+
+
+def numbered_from_text(texts: list[dict], count: int | None) -> str | None:
+    """A note when the text split at its paragraph marks does not come to Word's
+    paragraph count: a built-up equation holds marks of its own, and a section
+    break ends a paragraph without one, so the numbers can be off after them."""
+    if count is None or len(texts) == count:
+        return None
+    return (f"The paragraph numbers come from the text, which splits into {len(texts)} "
+            f"paragraphs where Word counts {count} (equations and section breaks do that): "
+            "after them a number can be off by a few. word_get_paragraphs reads Word's own.")
 
 
 def unchecked_note(found: dict, whole: bool) -> str | None:
@@ -176,12 +197,14 @@ def paragraph_texts(content: str) -> list[dict]:
 
 
 def _printable(text: str) -> str:
-    """Text without Word's marks for fields, notes, ruby and pictures."""
-    return re.sub(r"[\x00-\x08\x0b\x0e-\x1f]", "", text)
+    """Text without Word's marks for fields, notes, ruby and pictures. A line
+    break (\\v) stays a space between the words on either side."""
+    return re.sub(r"[\x00-\x08\x0e-\x1f]", "", text.replace("\x0b", " "))
 
 
 def spelling_answer(lcid, count: int, errors: list[dict], grammar_count: int,
-                    grammar: list[dict], limit: int, texts: list[dict], found: dict) -> dict:
+                    grammar: list[dict], limit: int, texts: list[dict], found: dict,
+                    *more_notes: str | None) -> dict:
     """What word_check_spelling answers, from either platform's reads.
 
     `errors` are {"word", "index" (or None), "suggestions"}; a word with no
@@ -210,6 +233,7 @@ def spelling_answer(lcid, count: int, errors: list[dict], grammar_count: int,
                          else language_note(lcid),) if n]
     if len(errors) >= limit or len(grammar) >= limit:
         notes.append("There are more than are listed; raise `limit` to see them.")
+    notes += [n for n in more_notes if n]
     if notes:
         result["note"] = " ".join(notes)
     return result
@@ -313,7 +337,11 @@ def health(parts: dict) -> list[dict]:
             add("picture_without_alt_text", "warning", "A picture without alternative text: "
                 "screen readers cannot describe it. word_set_picture sets it.", picture["index"])
     for number, has_header in enumerate(parts["table_headers"], start=1):
-        if not has_header:
+        if has_header is None:
+            add("table_header_unknown", "info", f"Table {number} has merged cells down a "
+                "column, so Word does not give its rows one by one: whether it has a header "
+                "row was not checked.")
+        elif not has_header:
             add("table_without_header", "info", f"Table {number} has no header row, repeated on "
                 "each page and read out by screen readers.")
     for link in parts["links"]:
@@ -346,8 +374,12 @@ def check_answer(parts: dict, limit: int) -> dict:
     for f in found:
         counts[f["check"]] = counts.get(f["check"], 0) + 1
     heading_at = {h["index"] for h in parts["headings"]}
+    # The formulas are English's: the whole in English, or in a document of
+    # several languages the paragraphs read as English.
+    whole, each = parts["language"], parts["unchecked"].get("languages", {})
     prose = [_printable(p["text"]) for p in parts["paragraphs"]
-             if not p["cell"] and p["index"] not in heading_at and len(p["text"].split()) >= 4]
+             if not p["cell"] and p["index"] not in heading_at and len(p["text"].split()) >= 4
+             and (english(whole) or (whole in (None, MIXED) and english(each.get(p["index"]))))]
     result = {"success": True, "findings": found[:limit], "counts": counts,
               "paragraphs": len(parts["paragraphs"]), "headings": len(parts["headings"]),
               "language": language_name(parts["language"])}
@@ -358,8 +390,11 @@ def check_answer(parts: dict, limit: int) -> dict:
     if len(found) > limit:
         notes.append(f"{len(found) - limit} more findings; raise `limit` to see them.")
     if score:
-        notes.append("Readability uses the English formulas (Flesch): 60 to 70 reads plainly; "
-                     "a higher grade is harder.")
+        notes.append("Readability uses the English formulas (Flesch), on the English text only: "
+                     "60 to 70 reads plainly; a higher grade is harder.")
+    off = numbered_from_text(parts["paragraphs"], parts.get("word_paragraphs"))
+    if off:
+        notes.append(off)
     result["note"] = " ".join(notes)
     return result
 
@@ -385,6 +420,15 @@ def _language(rng) -> int:
     return int(rng.LanguageID)
 
 
+def header_row(read):
+    """Whether a table's first row is a header row; None when Word cannot give
+    its rows one by one (cells merged down a column), as word_get_table allows."""
+    try:
+        return bool(read())
+    except Exception:  # noqa: BLE001 - that table only: the rest is checked
+        return None
+
+
 def _check_spelling_impl(limit):
     doc = backend.word.document()
     texts = paragraph_texts(doc.Content.Text)
@@ -402,9 +446,11 @@ def _check_spelling_impl(limit):
                for g in (grammar_errors.Item(i)
                          for i in range(1, min(grammar_errors.Count, limit) + 1))]
     lcid = _language(doc.Content)
-    found = unchecked_paragraphs(texts, lcid, lambda i: _language(doc.Paragraphs.Item(i).Range))
+    count = doc.Paragraphs.Count
+    found = unchecked_paragraphs(texts, lcid, lambda i: _language(doc.Paragraphs.Item(i).Range),
+                                 count)
     return spelling_answer(lcid, spelling.Count, errors, grammar_errors.Count, grammar, limit,
-                           texts, found)
+                           texts, found, numbered_from_text(texts, count))
 
 
 def language_set(language, start, end, got) -> dict:
@@ -433,12 +479,14 @@ def _check_document_impl(limit):
     texts = paragraph_texts(doc.Content.Text)
     lcid = _language(doc.Content)
     parts = {"paragraphs": texts, **_shared_parts(),
-             "table_headers": [bool(tables.Item(i).Rows.Item(1).HeadingFormat)
+             "table_headers": [header_row(lambda i=i: tables.Item(i).Rows.Item(1).HeadingFormat)
                                for i in range(1, tables.Count + 1)],
+             "word_paragraphs": doc.Paragraphs.Count,
              "comments": doc.Comments.Count, "revisions": doc.Revisions.Count,
              "tracking": bool(doc.TrackRevisions), "language": lcid,
              "unchecked": unchecked_paragraphs(
-                 texts, lcid, lambda i: _language(doc.Paragraphs.Item(i).Range))}
+                 texts, lcid, lambda i: _language(doc.Paragraphs.Item(i).Range),
+                 doc.Paragraphs.Count)}
     return check_answer(parts, limit)
 
 
@@ -474,8 +522,9 @@ def _mac_texts(doc) -> list[dict]:
     return paragraph_texts(doc.text_object.content.get())
 
 
-def _mac_misspelled(texts: list[dict], limit: int) -> list[dict]:
-    """Each distinct Latin-script word Word does not know, looked up one by one.
+def _mac_misspelled(texts: list[dict], limit: int) -> tuple[list[dict], bool]:
+    """Each distinct Latin-script word Word does not know, looked up one by one,
+    and whether the words ran past MAX_WORDS_LOOKED_UP before all were looked up.
     A word in capitals is left alone, as Word leaves it by default."""
     from . import mac as m
 
@@ -486,12 +535,14 @@ def _mac_misspelled(texts: list[dict], limit: int) -> list[dict]:
         if word in seen or (word.isupper() and len(word) > 1):
             continue
         seen.add(word)
-        if len(seen) > MAX_WORDS_LOOKED_UP or len(out) >= limit:
+        if len(out) >= limit:
             break
+        if len(seen) > MAX_WORDS_LOOKED_UP:
+            return out, True
         answer = app.get_spelling_suggestions(item_to_check=word)
         if answer.get(k.type_class) != k.spelling_correct:
             out.append({"word": word, "index": None, "suggestions": list(answer.get(k.list) or [])[:3]})
-    return out
+    return out, False
 
 
 @mac_impl(_check_spelling_impl)
@@ -503,10 +554,11 @@ def _mac_check_spelling(limit):
     texts = _mac_texts(doc)
     lcid = _mac_code(doc.text_object.language_ID.get())
     count = int(doc.count(each=k.spelling_error))
-    found = unchecked_paragraphs(texts, lcid, lambda i: _mac_paragraph_language(doc, i))
+    paragraphs = m._count(doc)
+    found = unchecked_paragraphs(texts, lcid, lambda i: _mac_paragraph_language(doc, i), paragraphs)
     skip = set(found["paragraphs"])
     checked = [p for p in texts if p["index"] not in skip]
-    errors = _mac_misspelled(checked, limit) if count and checked else []
+    errors, cut = _mac_misspelled(checked, limit) if count and checked else ([], False)
     grammar_count = int(doc.count(each=k.grammatical_error))
     grammar = []
     for i in range(1, min(grammar_count, limit) + 1):
@@ -514,7 +566,13 @@ def _mac_check_spelling(limit):
         at = g.start_of_content.get()
         grammar.append({"index": int(doc.create_range(start=0, end_=at + 1).count(each=k.paragraph)),
                         "text": m._clean(g.content.get())[:200]})
-    return spelling_answer(lcid, count, errors, grammar_count, grammar, limit, texts, found)
+    # The words are found in the text Word checks only: one in unchecked text
+    # is not Word's finding.
+    return spelling_answer(
+        lcid, count, errors, grammar_count, grammar, limit, checked, found,
+        f"Only the first {MAX_WORDS_LOOKED_UP} distinct words were looked up, so words Word "
+        "counts as misspelled may be missing from the list: they come later in the document."
+        if cut else None, numbered_from_text(texts, paragraphs))
 
 
 @mac_impl(_set_language_impl)
@@ -542,12 +600,14 @@ def _mac_check_document(limit):
     texts = _mac_texts(doc)
     lcid = _mac_code(doc.text_object.language_ID.get())
     parts = {"paragraphs": texts, **_shared_parts(),
-             "table_headers": [bool(doc.tables[i].rows[1].heading_format.get())
+             "table_headers": [header_row(lambda i=i: doc.tables[i].rows[1].heading_format.get())
                                for i in range(1, tables + 1)],
+             "word_paragraphs": m._count(doc),
              "comments": int(doc.count(each=k.Word_comment)),
              "revisions": int(doc.count(each=k.revision)),
              "tracking": bool(doc.track_revisions.get()), "language": lcid,
-             "unchecked": unchecked_paragraphs(texts, lcid, lambda i: _mac_paragraph_language(doc, i))}
+             "unchecked": unchecked_paragraphs(texts, lcid, lambda i: _mac_paragraph_language(doc, i),
+                                               m._count(doc))}
     return check_answer(parts, limit)
 
 

@@ -64,7 +64,8 @@ def test_in_a_document_of_several_languages_each_paragraph_is_asked():
     asked = []
     found = checks.unchecked_paragraphs(texts, checks.MIXED, lambda i: asked.append(i) or langs[i])
     assert asked == [1, 3, 4]  # the empty paragraph is not asked
-    assert found == {"paragraphs": [1, 4], "language": 0x0C00, "complete": True}
+    assert found == {"paragraphs": [1, 4], "language": 0x0C00, "complete": True,
+                     "languages": {1: 0x0C00, 3: 1041, 4: 0x0C00}}
     note = checks.unchecked_note(found, whole=False)
     assert note.startswith("Paragraphs 1, 4 are marked as a custom locale (0x0c00)")
 
@@ -73,7 +74,8 @@ def test_the_paragraphs_asked_stop_at_a_limit(monkeypatch):
     monkeypatch.setattr(checks, "MAX_LANGUAGE_READS", 2)
     texts = checks.paragraph_texts("a\rb\rc\r")
     found = checks.unchecked_paragraphs(texts, checks.MIXED, lambda i: 1033)
-    assert found == {"paragraphs": [], "language": None, "complete": False}
+    assert found == {"paragraphs": [], "language": None, "complete": False,
+                     "languages": {1: 1033, 2: 1033}}
     assert "first 2 paragraphs" in checks.unchecked_note(found, whole=False)
 
 
@@ -287,3 +289,53 @@ def test_on_the_mac_the_health_check_reads_the_document(monkeypatch):
               language=b"\x02F\x0c\x00")
     out = checks._mac_check_document(100)
     assert out["counts"] == {"placeholder": 1, "unchecked_language": 1, "comments_left": 1}
+
+
+def test_a_paragraph_word_does_not_have_is_not_asked_about():
+    """The text split at its marks can run past Word's count (an equation's own marks)."""
+    texts = checks.paragraph_texts("a\rb\rc\r")
+    asked = []
+    checks.unchecked_paragraphs(texts, checks.MIXED, lambda i: asked.append(i) or 1033, 2)
+    assert asked == [1, 2]
+    assert "Word counts 2" in checks.numbered_from_text(texts, 2)
+    assert checks.numbered_from_text(texts, 3) is None
+
+
+def test_a_line_break_keeps_the_words_apart():
+    assert checks._printable("hello\x0bworld\x13") == "hello world"
+
+
+def test_readability_is_left_out_for_other_languages():
+    prose = "Le renard brun rapide saute par-dessus le chien paresseux pres de la riviere. " * 4
+    assert "readability" not in checks.check_answer(parts(prose, language=1036), 100)
+    english = "The quick brown fox jumps over the lazy dog near the river bank today. " * 4
+    mixed = parts(prose, english, language=checks.MIXED,
+                  unchecked={"paragraphs": [], "language": None, "complete": True,
+                             "languages": {1: 1036, 2: 1033}})
+    score = checks.check_answer(mixed, 100)["readability"]
+    alone = checks.check_answer(parts(english), 100)["readability"]
+    assert score == alone  # the French paragraph is not scored
+
+
+def test_a_table_whose_rows_word_cannot_give_is_said_and_the_rest_checked():
+    def merged():
+        raise RuntimeError("Cannot access individual rows in this collection")
+    assert checks.header_row(merged) is None and checks.header_row(lambda: -1) is True
+    assert found("One.", table_headers=[None, False]) == ["table_header_unknown",
+                                                         "table_without_header"]
+
+
+def test_on_the_mac_a_word_in_unchecked_text_is_not_counted(monkeypatch):
+    _mac_word(monkeypatch, "Thiss is it.\rThiss too.\r", known={"is", "it", "too"},
+              counts={"spelling error": 1}, language=None,
+              paragraph_codes={1: b"\x02F\x04\x09", 2: b"\x02F\x0c\x00"})
+    [item] = checks._mac_check_spelling(50)["misspelled"]
+    assert (item["paragraphs"], item["count"]) == ([1], 1)
+
+
+def test_on_the_mac_words_past_the_cap_are_said_to_be_missing(monkeypatch):
+    monkeypatch.setattr(checks, "MAX_WORDS_LOOKED_UP", 2)
+    _mac_word(monkeypatch, "Alpha beta gamma Deltaa.\r", known={"Alpha", "beta", "gamma"},
+              counts={"spelling error": 1})
+    out = checks._mac_check_spelling(50)
+    assert out["misspelled"] == [] and "Only the first 2 distinct words" in out["note"]
