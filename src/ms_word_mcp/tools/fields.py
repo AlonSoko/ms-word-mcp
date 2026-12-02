@@ -376,6 +376,21 @@ def _update_fields_impl(what, start, end):
             if not may_update(f.Code.Text):
                 skipped.append(active_kind(f.Code.Text))
                 continue
+            if start is not None and is_list_of_figures(f.Code.Text) and \
+                    what in ("tables_of_contents", "page_numbers", "all"):
+                # Field.Update left a list of figures as it was (measured on
+                # Windows, 2026-12-02): it is rebuilt as a list of figures, through
+                # the one its field's result holds.
+                try:
+                    lists = f.Result.TablesOfFigures
+                    if lists.Count:
+                        lists.Item(1).UpdatePageNumbers() if what == "page_numbers" else \
+                            lists.Item(1).Update()
+                        updated.append(f"list of figures (field {i})")
+                        continue
+                except Exception as exc:  # noqa: BLE001 - reported
+                    failed.append(f"list of figures (field {i}): {exc}")
+                    continue
             # Field.Update answers True when the update worked (the page's own
             # example tests for it).
             ok = f.Update()
