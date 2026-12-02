@@ -360,6 +360,11 @@ def _update_fields_impl(what, start, end):
         kept = [] if _common.ALLOW_ACTIVE_FIELDS else [
             f for f in (fields.Item(i) for i in range(1, count + 1)) if active_kind(f.Code.Text)]
         skipped = [active_kind(f.Code.Text) for f in kept]
+        # Lists of figures in the paragraphs, by number, read before anything is
+        # rebuilt: Fields.Update leaves them as they were, as Field.Update does.
+        figures_here = [] if start is None else [
+            figure_number(doc, f) for f in (fields.Item(i) for i in range(1, count + 1))
+            if is_list_of_figures(f.Code.Text) and may_update(f.Code.Text)]
         locked = [f for f in kept if not f.Locked]
         for f in locked:
             f.Locked = True
@@ -372,7 +377,14 @@ def _update_fields_impl(what, start, end):
         updated = [f"{count} fields"] if count else []
         if first_error:
             failed.append(f"field {first_error} and possibly some after it")
+        for n in sorted(set(figures_here), reverse=True):
+            try:
+                doc.TablesOfFigures.Item(n).Update()
+                updated.append(f"list of figures {n}")
+            except Exception as exc:  # noqa: BLE001 - reported
+                failed.append(f"list of figures {n}: {exc}")
     else:
+        figures_here = []  # lists of figures in the paragraphs, by number
         for i, f in enumerate(_fields_in(doc, start, end), start=1):
             kind = _kind(f.Code.Text)
             if what == "numbers" and kind != "SEQ":
@@ -388,19 +400,23 @@ def _update_fields_impl(what, start, end):
                     what in ("tables_of_contents", "page_numbers", "all"):
                 # Field.Update left a list of figures as it was (measured on
                 # Windows, 2026-12-02): it is rebuilt as a list of figures,
-                # TablesOfFigures numbering them in the order of their fields.
-                n = figure_number(doc, f)
-                try:
-                    one = doc.TablesOfFigures.Item(n)
-                    one.UpdatePageNumbers() if what == "page_numbers" else one.Update()
-                    updated.append(f"list of figures {n}")
-                except Exception as exc:  # noqa: BLE001 - reported
-                    failed.append(f"list of figures {n}: {exc}")
+                # TablesOfFigures numbering them in the order of their fields,
+                # after the other fields (below): rebuilding one deleted the
+                # Field objects listed after it.
+                figures_here.append(figure_number(doc, f))
                 continue
             # Field.Update answers True when the update worked (the page's own
             # example tests for it).
             ok = f.Update()
             (updated if ok in (True, 1, -1, None) else failed).append(f"{kind} field {i}")
+        # From the last back, which leaves the places of those before as they were.
+        for n in sorted(set(figures_here), reverse=True):
+            try:
+                one = doc.TablesOfFigures.Item(n)
+                one.UpdatePageNumbers() if what == "page_numbers" else one.Update()
+                updated.append(f"list of figures {n}")
+            except Exception as exc:  # noqa: BLE001 - reported
+                failed.append(f"list of figures {n}: {exc}")
     if what in ("tables_of_contents", "page_numbers", "all") and start is None:
         # A list of figures is not among TablesOfContents. TablesOfFigures
         # numbers them in the order of their fields; they are rebuilt from the

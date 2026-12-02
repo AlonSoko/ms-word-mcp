@@ -2068,6 +2068,13 @@ def run_list_of_figures_steps() -> None:
              check=lambda o: o.get("updated", 0) >= 1)
         step("and it holds the third", text._find_replace_impl, "Later", None, True,
              False, False, check=lambda o: o.get("matches", 0) >= 2)
+        step("a fourth figure caption", references._insert_caption_impl, "Latest", "Figure", ": ",
+             None, None, json.loads(_common.run(text._get_document_info_impl))["paragraphs"], None,
+             undo="Insert caption", check=lambda o: o.get("number") == "4")
+        step("every field of paragraphs 1 to 3 brought up to date", fields._update_fields_impl,
+             "all", 1, 3, undo="Update fields", check=lambda o: o.get("updated", 0) >= 1)
+        step("and the list holds the fourth", text._find_replace_impl, "Latest", None, True,
+             False, False, check=lambda o: o.get("matches", 0) >= 2)
         step("the lists brought up to date", fields._update_fields_impl, "tables_of_contents", None,
              None, undo="Update fields", check=lambda o: o.get("updated", 0) >= 2)
         step("the list of figures holds the third", text._find_replace_impl, "Later", None, True,
