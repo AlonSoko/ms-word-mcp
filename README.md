@@ -163,7 +163,7 @@ Just describe what you want in plain language — no code required.
 
 ### ✍️ Working Beside You
 
-Writes go through ranges, so your cursor and selection stay where they are. Each write scrolls the document's window to what it changed; with a second window on the document (View > New Window), the last one follows and the first stays where you are. To keep every window still, ask the assistant to stop following edits (it calls `word_follow_edits`), at any point of a conversation; `WORD_FOLLOW_EDITS=off` starts the server that way.
+Writes go through ranges, so your cursor and selection stay where they are. Each write scrolls the document's window to what it changed; with a second window on the document (View > New Window), the last one follows and the first stays where you are. To keep every window still, ask the assistant to stop following edits (it calls `word_follow_edits`), at any point of a conversation; `WORD_FOLLOW_EDITS=off` starts the server that way. On Windows on ARM (Word running as x64 under emulation), Word has been seen to end now and then in its own layout code after such scrolling in a document with section breaks (#44); it was not seen on an x64 PC in 18 rounds of the same steps. If Word ends that way for you, turn following off.
 
 Each tool call is one Undo step in Word on Windows when the document is the active one; otherwise the result says so under `undo`.
 
