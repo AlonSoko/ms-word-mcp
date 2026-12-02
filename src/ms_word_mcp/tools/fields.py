@@ -312,6 +312,14 @@ def _kind(code: str) -> str:
     return word or "?"
 
 
+def figure_number(doc, field) -> int:
+    """Which list of figures `field` is, from 1, in the order of the document's
+    list-of-figures fields: the order TablesOfFigures numbers them in."""
+    at = field.Code.Start
+    return 1 + sum(1 for f in _fields_in(doc, None, None)
+                   if is_list_of_figures(f.Code.Text) and f.Code.Start < at)
+
+
 def _update_fields_impl(what, start, end):
     doc = backend.word.document()
     updated, failed, skipped = [], [], []
@@ -379,40 +387,41 @@ def _update_fields_impl(what, start, end):
             if start is not None and is_list_of_figures(f.Code.Text) and \
                     what in ("tables_of_contents", "page_numbers", "all"):
                 # Field.Update left a list of figures as it was (measured on
-                # Windows, 2026-12-02): it is rebuilt as a list of figures, through
-                # the one its field's result holds.
+                # Windows, 2026-12-02): it is rebuilt as a list of figures,
+                # TablesOfFigures numbering them in the order of their fields.
+                n = figure_number(doc, f)
                 try:
-                    lists = f.Result.TablesOfFigures
-                    if lists.Count:
-                        lists.Item(1).UpdatePageNumbers() if what == "page_numbers" else \
-                            lists.Item(1).Update()
-                        updated.append(f"list of figures (field {i})")
-                        continue
+                    one = doc.TablesOfFigures.Item(n)
+                    one.UpdatePageNumbers() if what == "page_numbers" else one.Update()
+                    updated.append(f"list of figures {n}")
                 except Exception as exc:  # noqa: BLE001 - reported
-                    failed.append(f"list of figures (field {i}): {exc}")
-                    continue
+                    failed.append(f"list of figures {n}: {exc}")
+                continue
             # Field.Update answers True when the update worked (the page's own
             # example tests for it).
             ok = f.Update()
             (updated if ok in (True, 1, -1, None) else failed).append(f"{kind} field {i}")
     if what in ("tables_of_contents", "page_numbers", "all") and start is None:
-        # A list of figures is not among TablesOfContents. Its field is checked
-        # as any other is: one holding a field that reaches outside the
-        # document (INCLUDETEXT inside it, say) is left as it was. The lists
-        # run in the order of their TOC fields.
-        figures = doc.TablesOfFigures
-        codes = [f.Code.Text for f in _fields_in(doc, None, None)
+        # A list of figures is not among TablesOfContents. TablesOfFigures
+        # numbers them in the order of their fields; they are rebuilt from the
+        # last back, which leaves the places of those before as they were.
+        # Its field is checked as any other is: one holding a field that reaches
+        # outside the document (INCLUDETEXT inside it, say) is left as it was.
+        lists = [f.Code.Text for f in _fields_in(doc, None, None)
                  if _kind(f.Code.Text) == "TOC" and is_list_of_figures(f.Code.Text)]
-        for i in range(1, figures.Count + 1):
-            if i <= len(codes) and not may_update(codes[i - 1]):
-                skipped.append(active_kind(codes[i - 1]))
+        figures = doc.TablesOfFigures
+        done = []
+        for n in range(figures.Count, 0, -1):
+            if n <= len(lists) and not may_update(lists[n - 1]):
+                skipped.append(active_kind(lists[n - 1]))
                 continue
             try:
-                figures.Item(i).UpdatePageNumbers() if what == "page_numbers" else \
-                    figures.Item(i).Update()
-                updated.append(f"list of figures {i}")
+                one = figures.Item(n)
+                one.UpdatePageNumbers() if what == "page_numbers" else one.Update()
+                done.append(f"list of figures {n}")
             except Exception as exc:  # noqa: BLE001 - reported
-                failed.append(f"list of figures {i}: {exc}")
+                failed.append(f"list of figures {n}: {exc}")
+        updated += reversed(done)
     total = count if what == "all" else len(updated)
     result = {"success": True, "updated": total, "which": updated[:50]}
     warnings = [f"Not updated: {', '.join(failed[:20])}."] if failed else []
