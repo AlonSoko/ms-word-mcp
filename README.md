@@ -212,6 +212,7 @@ Right-to-left text (Hebrew, Arabic): `direction: "right_to_left"` on paragraphs 
 | `WORD_ALLOW_ACTIVE_FIELDS` | `off` | Allow fields that reach outside the document: INCLUDETEXT, INCLUDEPICTURE, INCLUDE, LINK, IMPORT, RD, EMBED, DATABASE, DDE, DDEAUTO, MACROBUTTON, PRINT, ASK, FILLIN. Off, `word_insert_field` refuses them and `word_update_fields` leaves the ones already in a document as they are. On, Word may stop and ask you about them in a dialog of its own, and the tool waits until you answer. |
 | `WORD_ALLOW_NETWORK_PATHS` | `off` | Allow files named by a network path (`\\server\share\...`). Off, they are refused: saving to one sends the document to that server, and even checking for the file connects to it with your credentials. |
 | `WORD_VBA_BRIDGE` | `on` | Load the server's VBA bridge into Word: a few macros that read paragraphs and find and replace in one call, and on the Mac give comments their replies and done state. Off, everything is read as before, more slowly, and on the Mac replying to or resolving a comment is refused. See [The VBA Bridge](#the-vba-bridge). |
+| `WORD_EXTENSIONS` | off | Load extensions for third-party Word add-ins, by name (`mendeley`), comma-separated, or `all`. Off by default. See [docs/EXTENSIONS.md](docs/EXTENSIONS.md). |
 | `WORD_MAC_FILES_DIR` | the document's folder | macOS: where Word writes the PDF a page picture is drawn from, for a moment. By default the document's own folder, or Word's own folder for a document never saved. |
 
 Set them in the server's `env`:

@@ -441,6 +441,12 @@ AREAS = {"documents": "Documents", "text": "Reading and writing text", "selectio
          "checks": "Checks: spelling, language and the document's health",
          "view": "View", "screen": "Seeing a page", "edit": "Undo"}
 
+# Extensions, for third-party add-ins: none unless WORD_EXTENSIONS names them
+# (extensions/__init__.py). Their tools come after the core's in the catalog.
+from . import extensions  # noqa: E402
+
+extensions.load(mcp, AREAS)
+
 
 def catalog_lines():
     """One line per tool, under a heading for each area, in the order of work."""
