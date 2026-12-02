@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "ms-word-mcp-bridge.dotm"
 TEMPLATE = os.path.join(HERE, "vba", NAME)
-VERSION = "9"  # BRIDGE_VERSION in WordMcpBridge.bas; a test keeps them together
+VERSION = "10"  # BRIDGE_VERSION in WordMcpBridge.bas; a test keeps them together
 SETTING = "WORD_VBA_BRIDGE"
 
 #: Word for Mac's own folder, which it reaches without asking for access.
@@ -179,10 +179,11 @@ class Bridge:
         except BridgeError as exc:
             if str(exc).startswith(NOT_FOUND):
                 # Looked for first, before anything is done: this one request
-                # is done the way it was before the bridge. On Windows a
-                # document never saved and exported to PDF answers an empty
-                # Name and FullName (backend/com.py, names_of), so the macro
-                # cannot find it by the caption the server knows it by.
+                # is done the way it was before the bridge. Since version 10
+                # FindDocument also knows a document never saved and exported
+                # to PDF by its window's caption, as backend/com.py names_of
+                # does (its Name and FullName are empty on Windows); this stays
+                # for any document the macros still cannot find.
                 raise Unavailable(f"Word's macros cannot find this document by its name "
                                   f"({exc})") from None
             raise

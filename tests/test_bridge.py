@@ -394,10 +394,13 @@ def test_app_info_says_whether_the_bridge_works():
     from ms_word_mcp.tools import documents
 
     assert documents.vba_bridge_state(SimpleNamespace()) == "off (this server has none)"
+    assert documents.vba_bridge_version(SimpleNamespace()) is None
     vba = bridge.Bridge("windows")
     assert documents.vba_bridge_state(SimpleNamespace(vba=vba)) == "not loaded yet"
     vba.call(_WinApp(), "Echo")
     assert documents.vba_bridge_state(SimpleNamespace(vba=vba)) == "on"
+    # which template it is, without reading the file's date (asked for by a session retesting #46)
+    assert documents.vba_bridge_version(SimpleNamespace(vba=vba)) == bridge.VERSION == "10"
 
 
 # -- find and replace -----------------------------------------------------------------
