@@ -66,3 +66,33 @@ def test_one_without_what_it_requires_is_not_loaded_and_says_what_to_install(mon
     state = extensions.load("MCP", {})
     assert state["enabled"] == [] and calls == []
     assert state["broken"] == [{"name": "alpha", "why": "it needs what is not installed: pip install ms-word-mcp[alpha]"}]
+
+
+def test_a_dotted_requirement_whose_parent_is_missing_is_unmet_not_a_crash(monkeypatch):
+    """Codex, on #49: find_spec("absent.child") raises instead of answering None."""
+    alpha, calls = fake("alpha")
+    alpha.REQUIRES = {"no_such_package_xyz.client": "pip install ms-word-mcp[alpha]"}
+    monkeypatch.setattr(extensions, "available", lambda: {"alpha": alpha})
+    monkeypatch.setattr(extensions, "STATE", {"enabled": [], "available": [], "unknown": [], "broken": []})
+    monkeypatch.setenv(extensions.SETTING, "alpha")
+    state = extensions.load("MCP", {})
+    assert state["enabled"] == [] and calls == []
+    assert state["broken"][0]["why"].endswith("pip install ms-word-mcp[alpha]")
+
+
+def test_the_tools_of_one_that_fails_half_way_are_taken_out(monkeypatch):
+    """Codex, on #49: a tool registered before the failure must not stay callable."""
+    tools = {"word_core": "core tool"}
+    mcp = SimpleNamespace(_tool_manager=SimpleNamespace(_tools=tools))
+
+    def register(server):
+        server._tool_manager._tools["word_alpha_one"] = "added"
+        raise RuntimeError("the second tool failed")
+
+    alpha, _ = fake("alpha")
+    alpha.register = register
+    monkeypatch.setattr(extensions, "available", lambda: {"alpha": alpha})
+    monkeypatch.setattr(extensions, "STATE", {"enabled": [], "available": [], "unknown": [], "broken": []})
+    monkeypatch.setenv(extensions.SETTING, "alpha")
+    state = extensions.load(mcp, {})
+    assert state["enabled"] == [] and tools == {"word_core": "core tool"}

@@ -46,7 +46,7 @@ def record(label, ok, out):
     text = json.dumps(out, ensure_ascii=False)
     # A failure is printed whole, its warnings first, so nothing that
     # explains it is cut off.
-    if not ok and "warnings" in out:
+    if not ok and isinstance(out, dict) and "warnings" in out:
         print("      warnings: " + json.dumps(out["warnings"], ensure_ascii=False))
     print("      " + (text if not ok else text[:600]))
     return out
@@ -2889,12 +2889,21 @@ def run_caption_steps() -> None:
 
 def run_extension_steps() -> None:
     """Each extension's own live steps: extensions/<name>/tests/live.py, whose
-    run(lc) gets this module for step(), call_document and the tool modules."""
+    run(lc) gets this module for step(), call_document and the tool modules.
+    Only the extensions WORD_EXTENSIONS names, as the server loads them (Codex,
+    on #49): WORD_EXTENSIONS=mendeley runs Mendeley's."""
     import importlib
 
     from ms_word_mcp import extensions
 
-    for name, module in sorted(extensions.available().items()):
+    modules = extensions.available()
+    chosen, _ = extensions.wanted(os.getenv(extensions.SETTING), list(modules))
+    for name in sorted(chosen):
+        module = modules[name]
+        needs = extensions.unmet(module)
+        if needs:
+            record(f"extension {name}: what it needs is installed", False, "; ".join(needs))
+            continue
         try:
             live = importlib.import_module(f"{module.__name__}.tests.live")
         except ModuleNotFoundError as exc:
