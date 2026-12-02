@@ -573,12 +573,16 @@ def _mac_update_fields(what, start, end):
         lo, hi = m._bounds(doc, s)[0], m._bounds(doc, e)[1]
     updated, failed, skipped = [], [], []
     figure_codes = []  # the lists of figures' codes, in the order of their fields
+    figures_here = []  # which of them (from 1) are within the paragraphs asked for
     for i, f in enumerate(_mac_fields(doc), start=1):
         code = f.field_code.content.get()
         kind = _kind(code)
+        inside = lo is None or lo <= f.field_code.start_of_content.get() < hi
         if kind == "TOC" and is_list_of_figures(code):
             figure_codes.append(code)
-        if lo is not None and not lo <= f.field_code.start_of_content.get() < hi:
+            if inside:
+                figures_here.append(len(figure_codes))
+        if not inside:
             continue
         if what == "numbers" and kind != "SEQ":
             continue
@@ -596,11 +600,15 @@ def _mac_update_fields(what, start, end):
             updated.append(f"{kind} field {i}")
         except Exception as exc:  # noqa: BLE001 - reported
             failed.append(f"{kind} field {i}: {str(exc).splitlines()[0]}")
-    if what in ("tables_of_contents", "page_numbers", "all") and start is None:
-        # A list of figures is rebuilt through its `table of figures` (measured).
+    if what in ("tables_of_contents", "page_numbers", "all"):
+        # A list of figures is rebuilt through its `table of figures` (measured),
+        # those within the paragraphs asked for when they are given. The lists
+        # run in the order of their fields.
         from appscript import k
 
         for i in range(1, int(doc.count(each=k.table_of_figures)) + 1):
+            if start is not None and i not in figures_here:
+                continue
             # Checked as any other field is (above, on Windows).
             if i <= len(figure_codes) and not may_update(figure_codes[i - 1]):
                 skipped.append(active_kind(figure_codes[i - 1]))

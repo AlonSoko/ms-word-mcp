@@ -2062,6 +2062,12 @@ def run_list_of_figures_steps() -> None:
         step("a third figure caption", references._insert_caption_impl, "Later", "Figure", ": ",
              None, None, count, None, undo="Insert caption",
              check=lambda o: o.get("number") == "3")
+        # The list of figures starts in paragraph 2, after the heading.
+        step("only the paragraphs of the list of figures brought up to date",
+             fields._update_fields_impl, "tables_of_contents", 1, 3, undo="Update fields",
+             check=lambda o: o.get("updated", 0) >= 1)
+        step("and it holds the third", text._find_replace_impl, "Later", None, True,
+             False, False, check=lambda o: o.get("matches", 0) >= 2)
         step("the lists brought up to date", fields._update_fields_impl, "tables_of_contents", None,
              None, undo="Update fields", check=lambda o: o.get("updated", 0) >= 2)
         step("the list of figures holds the third", text._find_replace_impl, "Later", None, True,
