@@ -1369,6 +1369,13 @@ def run_view_steps() -> None:
              check=lambda o: o.get("view") == "print" and o.get("zoom") == 100)
         step("the view read back", view._get_view_impl,
              check=lambda o: (o.get("view"), o.get("zoom")) == ("print", 100))
+        # Not a call into Word: the server's own setting, changed in a conversation.
+        off = view.follow_edits_answer(False)
+        record("following edits turned off in the conversation", off["follow_edits"] is False, off)
+        step("and read with the view", view._get_view_impl,
+             check=lambda o: o.get("follow_edits") is False)
+        on = view.follow_edits_answer(True)
+        record("and on again", on["follow_edits"] is True, on)
         step("close the document for the view", documents._close_document_impl, False)
     finally:
         call_document.reset(token)
