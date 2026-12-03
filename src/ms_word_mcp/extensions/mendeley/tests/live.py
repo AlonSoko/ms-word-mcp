@@ -566,8 +566,12 @@ def desktop_note_steps(lc) -> None:
                          check=lambda o: [n for n, _ in notes_of(o)] == [1, 2, 3, 4]
                          and notes_of(o)[1][1].startswith("Kristie L. Ebi")  # still the first, so in full
                          and notes_of(o)[3][1].startswith("Ebi et al."))
-        lc.step("a Desktop bibliography, as Desktop makes it", M._insert_bibliography_impl, 4,
-                check=lambda o: o.get("entries") == 3)
+        made = lc.step("a Desktop bibliography, as Desktop makes it", M._insert_bibliography_impl, 4,
+                       check=lambda o: o.get("entries") == 3)
+        if "error" not in made:  # read through Word: a Word whose default is single spacing writes no w:line
+            lc.step("the bibliography single-spaced, as Desktop lays it", lc.text._get_paragraphs_impl,
+                    made["index"], made["index"] + 2, True,
+                    check=lambda o: [p["line_spacing_rule"] for p in o["paragraphs"]] == ["single"] * 3)
         lc.step("a second is refused", M._insert_bibliography_impl, 4,
                 check=lambda o: "already" in o.get("error", ""))
         lc.step("refreshed: nothing to change", M._refresh_citations_impl, True,
@@ -585,8 +589,8 @@ def desktop_note_steps(lc) -> None:
         italic = ["".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", r)) for r in re.findall(r"<w:r[ >].*?</w:r>", notes_xml, re.S)
                   if "<w:i/>" in r and "<w:t" in r]
         lc.record("journals in italics in the notes", any("Lancet" in t for t in italic), italic)
-        lc.record("the bibliography laid out as Desktop lays it (hanging 24 pt, single spacing)",
-                  body.count('<w:ind w:left="480" w:hanging="480"/>') >= 3 and 'w:line="240"' in body, None)
+        lc.record("the bibliography laid out as Desktop lays it (hanging 24 pt)",
+                  body.count('<w:ind w:left="480" w:hanging="480"/>') >= 3, None)
         lc.record("the file names the style and the document as Desktop's",
                   custom.get("Mendeley Citation Style_1", "").endswith("chicago-fullnote-bibliography")
                   and custom.get("Mendeley Document_1") == "True", custom)
