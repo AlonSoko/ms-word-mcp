@@ -4,6 +4,7 @@ With changes shown in balloons, Word leaves deleted words out of the text and
 counts a deleted paragraph as part of the next (measured on both platforms), so
 the call's document is switched to deletions inline for the call, and back.
 """
+import threading
 from types import SimpleNamespace
 
 from ms_word_mcp.backend import com, mac
@@ -24,6 +25,7 @@ def _windows_word(*modes):
     views = [_View(m) for m in modes]
     windows = SimpleNamespace(Count=len(views), Item=lambda i: SimpleNamespace(View=views[i - 1]))
     word = object.__new__(com.ComWord)
+    word._local = threading.local()
     word.document = lambda: SimpleNamespace(Windows=windows)
     return word, views
 
@@ -46,6 +48,7 @@ def test_windows_other_views_are_left_alone():
 
 def test_windows_a_call_without_a_document_runs_as_it_is():
     word = object.__new__(com.ComWord)
+    word._local = threading.local()
 
     def no_document():
         raise ValueError("No document is open in Word.")
@@ -85,6 +88,7 @@ def _mac_word(monkeypatch, mode, name="/d/Report.docx"):
 
     monkeypatch.setattr(_vba, "Remote", Remote)
     word = object.__new__(mac.MacWord)
+    word._local = threading.local()
     word._call_document_name = lambda: name
     return word, view, asked
 
@@ -137,3 +141,63 @@ def test_mac_a_name_the_macros_do_not_know_is_resolved_first(monkeypatch):
         assert view.MarkupMode == mac.MIXED_REVISIONS
     assert view.MarkupMode == mac.BALLOON_REVISIONS
     assert [a[0] for a in asked] == ["Report", "/d/Report.docx"]
+
+
+# -- a PDF with markup is drawn as the user sees the document ---------------------------------------
+
+def test_windows_the_users_balloons_are_back_while_the_markup_is_drawn():
+    word, views = _windows_word(com.BALLOON_REVISIONS, 1)
+    with word.deletions_inline():
+        with word.user_view():
+            assert [v.MarkupMode for v in views] == [com.BALLOON_REVISIONS, 1]
+        assert [v.MarkupMode for v in views] == [com.MIXED_REVISIONS, 1]  # the rest of the call reads inline
+    assert [v.MarkupMode for v in views] == [com.BALLOON_REVISIONS, 1] and views[1].seen == []
+
+
+def test_mac_the_users_balloons_are_back_while_the_markup_is_drawn(monkeypatch):
+    word, view, _ = _mac_word(monkeypatch, mac.BALLOON_REVISIONS)
+    with word.deletions_inline():
+        with word.user_view():
+            assert view.MarkupMode == mac.BALLOON_REVISIONS
+        assert view.MarkupMode == mac.MIXED_REVISIONS
+    assert view.MarkupMode == mac.BALLOON_REVISIONS
+
+
+def test_nothing_switched_means_nothing_to_put_back(monkeypatch):
+    word, view, _ = _mac_word(monkeypatch, 1)
+    with word.deletions_inline():
+        with word.user_view():
+            pass
+    with word.user_view():  # outside a call
+        pass
+    assert view.seen == []
+
+
+def test_a_pdf_with_markup_is_exported_in_the_users_view(monkeypatch, tmp_path):
+    """Windows: ExportAsFixedFormat with markup runs inside user_view(), without it not."""
+    import contextlib
+
+    from ms_word_mcp import backend
+    from ms_word_mcp.tools import documents
+
+    state = {"inside": False}
+    seen = []
+
+    @contextlib.contextmanager
+    def user_view():
+        state["inside"] = True
+        yield
+        state["inside"] = False
+
+    def export(OutputFileName, **kw):
+        seen.append((kw["Item"], state["inside"]))
+        open(OutputFileName, "wb").write(b"%PDF")
+
+    doc = SimpleNamespace(ExportAsFixedFormat=export, ComputeStatistics=lambda what: 1,
+                          FullName="C:/d/Report.docx", Name="Report.docx", Path="C:/d")
+    fake = SimpleNamespace(document=lambda: doc, user_view=user_view)
+    monkeypatch.setattr(backend, "word", fake)
+    monkeypatch.setattr(documents, "names_of", lambda d: ("Report.docx", "C:/d/Report.docx"))
+    documents._save_document_as_impl(str(tmp_path / "with.pdf"), False, markup=True)
+    documents._save_document_as_impl(str(tmp_path / "without.pdf"), False, markup=False)
+    assert seen == [(documents.WD_EXPORT_WITH_MARKUP, True), (documents.WD_EXPORT_CONTENT, False)]

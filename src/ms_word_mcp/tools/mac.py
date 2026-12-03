@@ -17,6 +17,7 @@ appscript is imported inside the functions, so this module loads anywhere.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import uuid
 import time
@@ -1148,7 +1149,10 @@ def _mac_save_pdf(app, doc, path, from_page, to_page, markup):
     # one that may be there already: it is deleted afterwards.
     staged = path if from_page is None else f"{path}.{uuid.uuid4().hex}.all.pdf"
     try:
-        source.save_as(file_name=staged, file_format=k.format_PDF)
+        # With markup, as the user sees it: changes in balloons stay in balloons,
+        # though the call shows deletions inline (Worker.deletions_inline).
+        with backend.word.user_view() if markup else contextlib.nullcontext():
+            source.save_as(file_name=staged, file_format=k.format_PDF)
     finally:
         if source is not doc:
             screen._mac_close_copy(app, source, active)

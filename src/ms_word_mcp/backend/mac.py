@@ -15,12 +15,11 @@ import logging
 import subprocess
 
 from .documents import OpenDocument, pick_document
-from .worker import Worker
+from .worker import BALLOON_REVISIONS, MIXED_REVISIONS, Worker
 
 logger = logging.getLogger(__name__)
 
 #: View.MarkupMode, as in backend/com.py (Worker.deletions_inline).
-BALLOON_REVISIONS, MIXED_REVISIONS = 0, 2
 
 BUNDLE_ID = "com.microsoft.Word"
 
@@ -176,9 +175,11 @@ class MacWord(Worker):
                     view = remote
         except Exception:  # noqa: BLE001 - no document, or no bridge: nothing to switch
             logger.debug("Could not check the view's markup", exc_info=True)
+        self._local.switched = [view] if view is not None else []
         try:
             yield
         finally:
+            self._local.switched = []
             if view is not None:
                 try:
                     view.MarkupMode = BALLOON_REVISIONS

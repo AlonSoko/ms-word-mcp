@@ -802,9 +802,20 @@ def run_balloon_steps() -> None:
              == [("First", None, None), ("", "Second to go", True), ("Words stay.", "to strike out ", None)])
         step("with detail too", text._get_paragraphs_impl, 3, 3, True,
              check=lambda o: o["paragraphs"][0].get("deleted_text") == "to strike out ")
+        folder = test_folder()
+        folder.mkdir(exist_ok=True)
+        # A PDF with markup is drawn as the user sees the document: deletions in
+        # balloons in the margin here, struck through in the text in the next
+        # (each is looked at, the two compared).
+        step("a PDF with markup, drawn in balloons", documents._save_document_as_impl,
+             str(folder / "balloons-markup.pdf"), True, None, None, True,
+             check=lambda o: o.get("markup") is True and o.get("bytes", 0) > 0)
         mode = view.MarkupMode
         record("the window is in balloons again after the calls", mode == 0, {"MarkupMode": mode})
         view.MarkupMode = 2
+        step("the same with deletions inline, drawn inline", documents._save_document_as_impl,
+             str(folder / "inline-markup.pdf"), True, None, None, True,
+             check=lambda o: o.get("markup") is True and o.get("bytes", 0) > 0)
         step("close the document shown with balloons", documents._close_document_impl, False)
     finally:
         call_document.reset(token)

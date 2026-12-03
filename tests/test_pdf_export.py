@@ -1,5 +1,6 @@
 """word_save_document_as to a PDF: some pages only, and with or without markup."""
 
+import contextlib
 import os
 import sys
 from types import SimpleNamespace
@@ -48,7 +49,7 @@ def com_doc(monkeypatch, tmp_path):
 
     doc = SimpleNamespace(Name="Report.docx", FullName="C:\\d\\Report.docx", ExportAsFixedFormat=export,
                           ComputeStatistics=lambda kind: 5, Windows=_window("Document1"))
-    monkeypatch.setattr(documents.backend, "word", SimpleNamespace(document=lambda: doc))
+    monkeypatch.setattr(documents.backend, "word", SimpleNamespace(document=lambda: doc, user_view=contextlib.nullcontext))
     return exported, str(tmp_path / "out.pdf")
 
 

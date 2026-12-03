@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import contextlib
 import os
 
 from pydantic import Field, field_validator, model_validator
@@ -223,7 +224,8 @@ class SaveDocumentAsInput(Input):
         "A PDF of some pages only: the first. Leave out for every page."))
     to_page: int | None = Field(None, ge=1, description="The last page; leave out for `from_page` alone.")
     markup: bool = Field(False, description=(
-        "A PDF with the comments and tracked changes drawn, as Word shows them for review. "
+        "A PDF with the comments and tracked changes drawn, as Word shows them for review in "
+        "the document's window (changes in balloons stay in balloons). "
         "Leave false for the document as it will print: no comments, the changes as accepted."))
 
     @model_validator(mode="after")
@@ -279,8 +281,11 @@ def _save_document_as_impl(path: str, overwrite: bool, from_page=None, to_page=N
 
         pages = check_pages(from_page, to_page, doc.ComputeStatistics(WD_STATISTIC_PAGES))
         extra = {} if pages is None else {"Range": WD_EXPORT_FROM_TO, "From": pages[0], "To": pages[1]}
-        doc.ExportAsFixedFormat(OutputFileName=path, ExportFormat=17, OpenAfterExport=False,
-                                Item=WD_EXPORT_WITH_MARKUP if markup else WD_EXPORT_CONTENT, **extra)
+        # With markup, as the user sees it: changes in balloons stay in balloons,
+        # though the call shows deletions inline (Worker.deletions_inline).
+        with backend.word.user_view() if markup else contextlib.nullcontext():
+            doc.ExportAsFixedFormat(OutputFileName=path, ExportFormat=17, OpenAfterExport=False,
+                                    Item=WD_EXPORT_WITH_MARKUP if markup else WD_EXPORT_CONTENT, **extra)
     else:
         doc.SaveAs2(FileName=path, FileFormat=SAVE_FORMATS[ext])
         backend.word.target_full_name = doc.FullName

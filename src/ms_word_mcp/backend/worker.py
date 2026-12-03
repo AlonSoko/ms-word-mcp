@@ -64,6 +64,11 @@ class _Job:
     dequeued: threading.Event = field(default_factory=threading.Event)
 
 
+#: View.MarkupMode: tracked changes in balloons, and deletions inline (comments
+#: and formatting still in balloons).
+BALLOON_REVISIONS, MIXED_REVISIONS = 0, 2
+
+
 class Worker:
     """The queue and the thread. Subclasses connect to Word."""
 
@@ -236,9 +241,31 @@ class Worker:
         paragraph numbers would depend on the user's view (measured on both
         platforms, docs/PROBES.md). Subclasses switch such a window to deletions
         inline (wdMixedRevisions: comments and formatting stay in balloons) for
-        the call, and back after it. Never raises: a call is not refused for it.
+        the call, and back after it, keeping the views switched in
+        self._local.switched for user_view(). Never raises: a call is not
+        refused for it.
         """
         return contextlib.nullcontext()
+
+    @contextlib.contextmanager
+    def user_view(self):
+        """Within a call, the views deletions_inline() switched shown as the user
+        had them (balloons), and switched again after: for what draws the
+        document as the user sees it, such as a PDF with its markup. Never raises."""
+        views = list(getattr(self._local, "switched", None) or [])
+        for view in views:
+            try:
+                view.MarkupMode = BALLOON_REVISIONS
+            except Exception:  # noqa: BLE001 - the window closed during the call
+                logger.debug("Could not show the balloons for the call", exc_info=True)
+        try:
+            yield
+        finally:
+            for view in views:
+                try:
+                    view.MarkupMode = MIXED_REVISIONS
+                except Exception:  # noqa: BLE001
+                    logger.debug("Could not show deletions inline again", exc_info=True)
 
     def run_call(self, job: _Job) -> Any:
         """Run the job's function. Subclasses wrap it in an undo step."""
