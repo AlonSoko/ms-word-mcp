@@ -5,6 +5,8 @@ import json
 import os
 import zipfile
 
+import pytest
+
 from ms_word_mcp.extensions.mendeley import formats as fmt
 from ms_word_mcp.extensions.mendeley import notes as N
 from ms_word_mcp.extensions.mendeley.tests import fixture as F
@@ -85,6 +87,7 @@ def test_desktop_sorts_its_bibliography_as_its_own_string_comparison_does():
     """Measured: Desktop lists Burnstock 2017 ("Purinergic Signalling: Therapeutic
     Developments") before 2006 ("Purinergic signalling"); citeproc's own default
     comparison, which ignores punctuation, gives the other order."""
+    pytest.importorskip("py_mini_racer", reason="the renderer needs mini-racer (ms-word-mcp[mendeley])")
     from ms_word_mcp.extensions.mendeley import render as R
 
     xml = (STYLES / "chicago-fullnote-bibliography.csl").read_text(encoding="utf-8")

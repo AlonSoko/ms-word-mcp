@@ -17,6 +17,7 @@ import http.server
 import json
 import os
 import secrets
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -119,6 +120,11 @@ def client_id() -> str:
     return cid
 
 
+#: The sign-in waiting for the browser, if any: a new one stops it.
+_SIGN_IN: dict = {"stop": None}
+_SIGN_IN_LOCK = threading.Lock()
+
+
 def sign_in(open_browser=None, implicit: bool | None = None) -> dict:
     """Sign in, start to end: (the token). With the app's secret, OAuth's
     authorization code flow (a refresh token keeps it signed in); without it
@@ -160,10 +166,20 @@ def sign_in(open_browser=None, implicit: bool | None = None) -> dict:
         def log_message(self, *a):
             pass
 
-    try:
-        server = http.server.HTTPServer(("127.0.0.1", PORT), Callback)
-    except OSError as exc:
-        raise ApiError(f"Port {PORT} is taken ({exc}): the sign-in listens there for Mendeley's answer") from exc
+    stop = threading.Event()
+    with _SIGN_IN_LOCK:  # a sign-in still waiting (one given up on) is stopped: this one takes its place
+        if _SIGN_IN["stop"] is not None:
+            _SIGN_IN["stop"].set()
+        _SIGN_IN["stop"] = stop
+    for attempt in range(5):  # the one stopped lets the port go within a second
+        try:
+            server = http.server.HTTPServer(("127.0.0.1", PORT), Callback)
+            break
+        except OSError as exc:
+            if attempt == 4:
+                raise ApiError(f"Port {PORT} is taken ({exc}): the sign-in listens there for Mendeley's "
+                               "answer") from exc
+            time.sleep(0.5)
     server.timeout = 1
     url = AUTHORIZE + "?" + urllib.parse.urlencode(
         {"client_id": cid, "redirect_uri": REDIRECT, "response_type": "token" if implicit else "code",
@@ -171,10 +187,15 @@ def sign_in(open_browser=None, implicit: bool | None = None) -> dict:
     (open_browser or webbrowser.open)(url)
     deadline = time.time() + SIGN_IN_WAIT
     try:
-        while not got and time.time() < deadline:
+        while not got and time.time() < deadline and not stop.is_set():
             server.handle_request()
     finally:
         server.server_close()
+        with _SIGN_IN_LOCK:
+            if _SIGN_IN["stop"] is stop:
+                _SIGN_IN["stop"] = None
+    if not got and stop.is_set():
+        raise ApiError("A newer sign-in took this one's place")
     if not got:
         raise ApiError(f"No answer from Mendeley within {SIGN_IN_WAIT // 60} minutes: the sign-in was not approved")
     if got.get("state") != state:

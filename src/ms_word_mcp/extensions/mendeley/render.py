@@ -161,6 +161,12 @@ def style_xml(style_id: str | None = None, style_file: str | None = None) -> str
     """A style ready to render: a dependent style's parent, with the dependent's
     default locale if it has one."""
     if style_file:
+        from ...tools._common import local_path
+
+        try:  # a network path is refused before anything asks about it (WORD_ALLOW_NETWORK_PATHS)
+            local_path(style_file)
+        except ValueError as exc:
+            raise Unavailable(str(exc).rstrip(".")) from exc
         if not os.path.isfile(style_file):
             raise Unavailable(f"There is no style file at '{style_file}'")
         with open(style_file, encoding="utf-8") as fh:

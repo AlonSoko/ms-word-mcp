@@ -318,6 +318,7 @@ def test_the_add_in_cache_note_names_what_to_do():
 
 def test_note_numbers_shorten_a_repeated_reference_as_mendeley_desktop_does():
     """Measured: Mendeley Desktop 1.19.8, Chicago (note), the same reference in notes 1-3."""
+    pytest.importorskip("py_mini_racer", reason="the renderer needs mini-racer (ms-word-mcp[mendeley])")
     from ms_word_mcp.extensions.mendeley import render as R
     from ms_word_mcp.extensions.mendeley.tests import fixture as F
 

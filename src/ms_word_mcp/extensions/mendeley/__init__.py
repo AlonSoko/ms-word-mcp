@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import glob
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -42,7 +43,8 @@ from pydantic import Field, field_validator, model_validator
 from ... import backend
 from ...tools import content_controls as cc
 from ...tools import fields
-from ...tools._common import DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, annotations, call, mac_impl
+from ...tools._common import (DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, annotations, call, local_path,
+                              mac_impl)
 from ...tools._word import clean_text
 from . import formats as fmt
 from . import online as web
@@ -50,6 +52,8 @@ from . import markup
 from . import notes as desktop_notes
 from . import render as engine
 from . import webapi
+
+logger = logging.getLogger(__name__)
 
 NAME = "mendeley"
 ADD_IN = "Mendeley Cite (Mendeley Reference Manager's Word add-in)"
@@ -211,7 +215,16 @@ def norm_doi(value: str) -> str:
 
 
 def norm_title(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (value or "").lower()).strip()
+    """A title to compare: case and punctuation set aside, letters of every
+    script kept (日本の科学 and 中国の歴史 stay two titles)."""
+    return re.sub(r"[\W_]+", " ", (value or "").casefold()).strip()
+
+
+def title_key(value: str) -> str | None:
+    """The "title:…" key of a title, or None for one with no letters or digits,
+    which matches nothing."""
+    norm = norm_title(value)
+    return "title:" + norm if norm else None
 
 
 # -- references from a BibTeX file (Mendeley Reference Manager's export) -------------------
@@ -412,8 +425,8 @@ def library_ids() -> dict[str, str]:
             for token in (identifiers or "").split():
                 key = ("pmid:" + token) if token.isdigit() else ("doi:" + norm_doi(token))
                 out.setdefault(key, doc_id)
-            if title:
-                out.setdefault("title:" + norm_title(title), doc_id)
+            if title_key(title):
+                out.setdefault(title_key(title), doc_id)
     if not paths:
         LIBRARY.update(state="none", documents=0, note=(
             "No Mendeley Reference Manager library is on this computer: a new reference is cited "
@@ -437,10 +450,24 @@ def library_note() -> str | None:
 def library_id(item: dict, ids: dict[str, str]) -> str | None:
     for key in (("doi:" + norm_doi(item["DOI"])) if item.get("DOI") else None,
                 ("pmid:" + str(item["PMID"])) if item.get("PMID") else None,
-                "title:" + norm_title(item.get("title", ""))):
+                title_key(item.get("title", ""))):
         if key and key in ids:
             return ids[key]
     return None
+
+
+def item_keys(items: dict[str, dict], titles: bool = True) -> dict[str, str]:
+    """Cited references' ids by "doi:…", "pmid:…" and "title:…" (titles: as well),
+    as library_ids() gives the library's, for library_id()."""
+    keys: dict[str, str] = {}
+    for cid, item in items.items():
+        if item.get("DOI"):
+            keys.setdefault("doi:" + norm_doi(item["DOI"]), cid)
+        if item.get("PMID"):
+            keys.setdefault(f"pmid:{item['PMID']}", cid)
+        if titles and title_key(item.get("title", "")):
+            keys.setdefault(title_key(item["title"]), cid)
+    return keys
 
 
 # -- finding the references a call names ---------------------------------------------------
@@ -481,9 +508,24 @@ def in_library(spec: str, items: list[dict]) -> dict | None:
     for item in items:
         if (item.get("id") == spec.strip() or (kind == "doi" and norm_doi(item.get("DOI", "")) == value)
                 or (kind == "pmid" and str(item.get("PMID", "")) == value)
-                or (kind == "other" and norm_title(item.get("title", "")) == norm_title(spec))):
+                or (kind == "other" and title_key(spec) is not None
+                    and title_key(item.get("title", "")) == title_key(spec))):
             return item
     return None
+
+
+def bib_path(bib_file: str) -> str:
+    """A BibTeX file's path, checked: a network path is refused before anything
+    asks about it (WORD_ALLOW_NETWORK_PATHS), as the core tools refuse one."""
+    local_path(bib_file)
+    if not os.path.isfile(bib_file):
+        raise ValueError(f"There is no file at '{bib_file}'.")
+    return bib_file
+
+
+def read_bib(bib_file: str) -> list[dict]:
+    with open(bib_path(bib_file), encoding="utf-8", errors="replace") as fh:
+        return parse_bibtex(fh.read())
 
 
 def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
@@ -493,24 +535,33 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
     new one's id came from."""
     by_doi = {norm_doi(i["DOI"]): i for i in doc_items.values() if i.get("DOI")}
     by_pmid = {str(i["PMID"]): i for i in doc_items.values() if i.get("PMID")}
+    doc_keys = item_keys(doc_items, titles=False)  # a title alone may be two works ("Editorial")
     bib, lib_items = None, None
     items, notes, missing, unreachable = [], [], [], []
+
+    def cited(item: dict) -> dict | None:
+        """The document's own copy of a BibTeX reference (by its DOI or PMID): one
+        work stays one cited item, one bibliography entry."""
+        same = library_id(item, doc_keys)
+        if same is None:
+            return None
+        notes.append(f"{label(doc_items[same])}: cited in the document already, id {same}.")
+        return doc_items[same]
     for spec in specs:
         kind, value = _kind(spec)
         found = (doc_items.get(value) or (by_doi.get(value) if kind == "doi" else None)
                  or (by_pmid.get(value) if kind == "pmid" else None))
         if found is None and bib_file:
             if bib is None:
-                if not os.path.isfile(bib_file):
-                    raise ValueError(f"There is no file at '{bib_file}'.")
-                with open(bib_file, encoding="utf-8", errors="replace") as fh:
-                    bib = parse_bibtex(fh.read())
+                bib = read_bib(bib_file)
             entry = next((e for e in bib if
                           (kind == "doi" and norm_doi(e["fields"].get("doi", "")) == value)
                           or (kind == "pmid" and e["fields"].get("pmid") == value)
                           or (kind == "other" and e["key"] == value)), None)
             if entry is not None:
                 item = bib_to_item(entry, "")
+                found = cited(item)
+            if entry is not None and found is None:
                 ids = library_ids()
                 lib = library_id(item, ids)
                 if lib:
@@ -529,7 +580,7 @@ def resolve(specs: list[str], doc_items: dict[str, dict], bib_file: str | None,
             if lib_items is None:
                 lib_items = library_items(group)
             found = in_library(spec, lib_items)
-            if found is not None:
+            if found is not None:  # a group's reference keeps the group's id: Mendeley Cite's own
                 found = dict(found)
                 notes.append(f"{label(found)}: from the Mendeley {'group ' + group if group else 'library'}, "
                              f"id {found['id']}.")
@@ -867,9 +918,7 @@ def find_answer(cites: list[dict], query: str, bib_file: str | None, limit: int)
              for i in doc_items.values() if hit(i)]
     known_doi = {norm_doi(i["DOI"]) for i in doc_items.values() if i.get("DOI")}
     if bib_file:
-        if not os.path.isfile(bib_file):
-            raise ValueError(f"There is no file at '{bib_file}'.")
-        with open(bib_file, encoding="utf-8", errors="replace") as fh:
+        with open(bib_path(bib_file), encoding="utf-8", errors="replace") as fh:
             entries = parse_bibtex(fh.read())
         ids = library_ids()
         for e in entries:
@@ -1070,15 +1119,7 @@ class Ids:
         return found
 
     def _cited_keys(self) -> dict[str, str]:
-        keys: dict[str, str] = {}
-        for cid, item in self.cited.items():
-            if item.get("DOI"):
-                keys.setdefault("doi:" + norm_doi(item["DOI"]), cid)
-            if item.get("PMID"):
-                keys.setdefault(f"pmid:{item['PMID']}", cid)
-            if item.get("title"):
-                keys.setdefault("title:" + norm_title(item["title"]), cid)
-        return keys
+        return item_keys(self.cited)
 
 
 def scan() -> dict:
@@ -1088,9 +1129,9 @@ def scan() -> dict:
     controls = cc.controls(fmt.CITE)
     fields = _fields()
     marks = _bookmarks()
-    settings, why = None, None
-    if controls or marks or fields:
-        settings, why = _settings()  # the style; v1's data, the bookmarks' codes
+    # The style (a new document's too: word_set_citation_style may have named one
+    # before anything is cited), v1's data, the bookmarks' codes.
+    settings, why = _settings()
     saved = fmt.saved_citations(settings) if settings else None
 
     out, bibliographies, notes = [], [], []
@@ -1355,57 +1396,106 @@ def _single_spacing(start: int, end: int) -> None:
     doc.Range(start, end).ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
 
 
-def rendered(found: list[dict], eng: dict) -> dict[int, tuple[str, bool]]:
+def rendered(found: list[dict], eng: dict, changed: str | None = None) -> dict[int, tuple[str, bool]]:
     """Each Mendeley Cite citation's text as the add-in will render it, by its
-    place in `found` (older formats without data and placeholders aside)."""
+    place in `found` (older formats without data and placeholders aside).
+    `changed`: what the call has done already, said if rendering fails."""
     targets = [(i, c) for i, c in enumerate(found) if c.get("source") == "control" and c["data"]]
     if not targets:
         return {}
     try:
         out = engine.render([c["data"] for _, c in targets], eng["xml"], eng["lang"], output="html")
     except engine.Unavailable as exc:
+        raise ValueError(f"Mendeley Cite's text cannot be rendered here: {exc}. "
+                         + (changed or "Nothing was changed.")) from exc
+    return {i: markup.runs(t) for (i, _), t in zip(targets, out["texts"])}
+
+
+def preflight(found: list[dict], eng: dict, replace: dict | None = None, add: dict | None = None,
+              drop: dict | None = None) -> None:
+    """Render the citations as a change will leave them, before the document is
+    changed: a call that cannot render (no engine, a locale not to be had, a
+    reference citeproc-js refuses) fails with nothing changed. `replace`: a
+    citation of `found` → its new data; `add`: a new citation's data; `drop`:
+    a citation of `found` deleted."""
+    datas = []
+    for c in found:
+        if c is drop or c.get("source") != "control" or not c["data"]:
+            continue
+        datas.append(replace[1] if replace and c is replace[0] else c["data"])
+    if add is not None:
+        datas.append(add)
+    if not datas:
+        return
+    try:
+        engine.render(datas, eng["xml"], eng["lang"], output="html")
+    except engine.Unavailable as exc:
         raise ValueError(f"Mendeley Cite's text cannot be rendered here: {exc}. Nothing was "
                          "changed.") from exc
-    return {i: markup.runs(t) for (i, _), t in zip(targets, out["texts"])}
+
+
+def _mine(found: list[dict], cid: str | None, occurrence: int) -> int | None:
+    """Where in `found` the citation a call changed is: the occurrence-th of its
+    id (a tracked move leaves two controls of one id)."""
+    seen = 0
+    for i, c in enumerate(found):
+        if c["data"] and c["data"]["citationID"] == cid:
+            if seen == occurrence:
+                return i
+            seen += 1
+    return None
+
+
+def occurrence_of(found: list[dict], c: dict) -> int:
+    """How many citations of c's id come before it in `found`."""
+    return sum(1 for x in found[:found.index(c)]
+               if x["data"] and c["data"] and x["data"]["citationID"] == c["data"]["citationID"])
 
 
 def own(c: dict) -> bool:
     return bool(c["data"]) and bool((c["data"].get("manualOverride") or {}).get("isManuallyOverridden"))
 
 
-def settle(mine_id: str | None, eng: dict, renumber: bool) -> tuple[dict, int, int, list[dict], bool]:
+def settle(mine_id: str | None, eng: dict, renumber: bool, occurrence: int = 0, full: bool = False,
+           changed: str | None = None) -> tuple[dict, int, int, list[dict], bool]:
     """After a citation changed: its text as Mendeley Cite renders it, and the
     others' when `renumber`. (the citation, how many re-rendered, how many
-    left stale, all, whether the style formats the citation's text)."""
+    left stale, all, whether the style formats the citation's text). The
+    citation is the `occurrence`-th of its id. `full` (a refresh, a new
+    style): a citation whose text stays but whose formatting goes (a
+    superscript "1" now plain) has its formatting taken off too. `changed`:
+    what the call did already, said if rendering fails."""
     found = citations()
-    texts = rendered(found, eng)
-    stale, mine, todo, formatted = 0, None, [], False
+    texts = rendered(found, eng, changed)
+    at = _mine(found, mine_id, occurrence) if mine_id is not None else None
+    stale, todo, formatted = 0, [], False
     for i, c in enumerate(found):
-        is_mine = bool(c["data"]) and c["data"]["citationID"] == mine_id
-        if is_mine:
-            mine = c
+        is_mine = i == at
         if i not in texts or own(c):
             continue
         text, spans = texts[i]
         if is_mine:
             formatted = bool(spans)
         if text == c["text"] and not (is_mine or (renumber and spans)):
+            if full and c.get("version") == "v3":
+                todo.append((i, c, text, False))  # its text stays: its formatting is set afresh
             continue
         if not is_mine and (not renumber or c.get("version") != "v3"):
             stale += 1
             continue
-        todo.append((c, text))  # its own: written and formatted, even if its text is unchanged
+        todo.append((i, c, text, True))  # its own: written and formatted, even if its text is unchanged
     # From the end back: a text that grows or shrinks moves nothing before it.
-    for c, text in reversed(todo):
-        c["start"], c["end"] = cc.update(c["start"], tag=encode_tag(with_text(c["data"], text)),
-                                         text=text)
-        c["text"] = text
+    for i, c, text, write in reversed(todo):
+        if write:
+            c["start"], c["end"] = cc.update(c["start"], tag=encode_tag(with_text(c["data"], text)),
+                                             text=text)
+            c["text"] = text
         with _Unlocked(c["start"], c.get("lock_contents", False)):
-            _format_runs(c["start"], text, texts[found.index(c)][1])
-    if todo:
-        found = citations()
-        mine = next((c for c in found if c["data"] and c["data"]["citationID"] == mine_id), None)
-    renumbered = sum(1 for c, _ in todo if c["data"]["citationID"] != mine_id)
+            _format_runs(c["start"], text, texts[i][1])
+    if any(write for *_, write in todo):
+        found = citations()  # the same controls in the same order: only texts changed
+    mine = found[at] if at is not None else None
+    renumbered = sum(1 for i, _, _, write in todo if write and i != at)
     return mine, renumbered, stale, found, formatted
 
 
@@ -1444,9 +1534,14 @@ def _insert_citation_impl(index, references, after, before, position, bib_file, 
         apply_details(entries[locate(entries, d.reference, document_items(found), bib_file)], d)
     data["citationItems"] = entries = [ordered(e) for e in entries]
     data["isEdited"] = is_edited(entries)
+    preflight(found, eng, add=data)
     at = cc.place(index, after, before, position)
-    cc.add(at, "rich_text", encode_tag(data), "", PENDING)  # its text: rendered just below
-    mine, renumbered, stale, found, formatted = settle(data["citationID"], eng, renumber)
+    start, _ = cc.add(at, "rich_text", encode_tag(data), "", PENDING)  # its text: rendered just below
+    try:
+        mine, renumbered, stale, found, formatted = settle(data["citationID"], eng, renumber)
+    except ValueError:
+        cc.remove(start, True)  # nothing left behind for a retry to add to
+        raise
     cc.show(mine["start"], mine["end"])
     older = sum(1 for c in found if c.get("version") != "v3")
     out = insert_answer(index, mine, items, notes, renumbered, stale, has_bibliography(), older)
@@ -1493,12 +1588,19 @@ def _set_citation_impl(citation, add, remove, details, bib_file, renumber, own_t
     override = data["manualOverride"]
     if own_text is not None:
         override.update(isManuallyOverridden=bool(own_text), manualOverrideText=own_text)
+    preflight(found, eng, replace=(c, data))
+    nth = occurrence_of(found, c)
     if override.get("isManuallyOverridden"):
         # Its own text stays; what the style gives stays in citeprocText.
         cc.update(c["start"], tag=encode_tag(data), text=override["manualOverrideText"])
     else:
         cc.update(c["start"], tag=encode_tag(data))  # its text: rendered just below
-    mine, renumbered, stale, found, formatted = settle(data["citationID"], eng, renumber)
+    try:
+        mine, renumbered, stale, found, formatted = settle(data["citationID"], eng, renumber, nth)
+    except ValueError:
+        cc.update(c["start"], tag=c["tag"],
+                  text=c["text"] if override.get("isManuallyOverridden") else None)
+        raise
     cc.show(mine["start"], mine["end"])
     out = {"success": True, "nth": mine["number"], "index": mine["index"], "text": mine["text"],
            "references": [reference_view(e) for e in entries]}
@@ -1536,9 +1638,12 @@ def _delete_citation_impl(citation, renumber, style=None, style_file=None):
                          "into Mendeley Cite's own first. Nothing was changed.")
     before = document_items(found)
     cited = [label(e["itemData"]) for e in (c["data"] or {}).get("citationItems", [])]
+    if eng:
+        preflight(found, eng, drop=c)
     cc.remove(c["start"], True)
     if eng:
-        _, renumbered, stale, after, _ = settle(None, eng, renumber)
+        _, renumbered, stale, after, _ = settle(
+            None, eng, renumber, changed=f"Citation {citation} was deleted; the others were not renumbered.")
     else:
         renumbered, stale, after = 0, 0, citations()
     still = document_items(after)
@@ -1832,7 +1937,7 @@ def _refresh_citations_impl(bibliography, style=None, style_file=None):
                 out[k] = settled[k]
         return out
     eng = engine_style(scanned["style"], style, style_file)
-    _, rewritten, _, found, _ = settle(None, eng, True)
+    _, rewritten, _, found, _ = settle(None, eng, True, full=True)
     out = {"success": True, "citations": len([c for c in found if c.get("source") == "control" and c["data"]]),
            "rewritten": rewritten, "rendered_with": eng["name"].rsplit("/", 1)[-1]}
     kept = [c["number"] for c in found if own(c)]
@@ -1905,8 +2010,21 @@ def _set_citation_style_impl(style, locale, save):
         return _set_desktop_note_style(path, style_id, info)
     lang = locale or info["locale"]
     scanned = scan()
+    try:
+        desktop_mode = desktop_note_style(scanned)
+    except ValueError:  # Desktop citations in notes, no style named: a Desktop note document all the same
+        desktop_mode = (None, "", None, None)
+    desktop_cited = [c for c in scanned["citations"] if c.get("source") != "control"] or scanned.get("notes")
+    if desktop_mode is not None and desktop_cited:
+        was = desktop_mode[2] or "a footnote style"
+        raise ValueError(
+            f"This document's citations are Mendeley Desktop's, in {was.rsplit('/', 1)[-1]}'s footnotes: "
+            f"{info['title']} puts citations in the text, which Mendeley Desktop's footnote citations "
+            "cannot become here. word_upgrade_citations with footnote_citations='to_text' turns those "
+            "in notes into plain text (as Mendeley Cite asks) and the rest into Mendeley Cite's; then "
+            "change the style. Nothing was changed.")
     eng = engine_style({"locale": lang}, info["id"], None)
-    _, rewritten, _, found, _ = settle(None, eng, True)
+    _, rewritten, _, found, _ = settle(None, eng, True, full=True)
     bib = write_bibliography(eng, found)
     # Mendeley Cite's settings live in the file, out of Word's scripting: saved,
     # closed, written, opened again.
@@ -1914,6 +2032,8 @@ def _set_citation_style_impl(style, locale, save):
     _core(core_docs._close_document_impl)(False)
     try:
         done = fmt.set_add_in_settings(path, fmt.style_settings(info["id"], info["title"], info["format"], lang))
+        if desktop_mode is not None:  # a footnote style named, with nothing cited yet: it goes
+            fmt.set_custom_property(path, desktop_notes.STYLE_PROPERTY, "")
     finally:
         _core(core_docs._open_document_impl)(path, False, True)
     out = {"success": True, "style": info["title"], "id": info["id"], "format": info["format"],
@@ -1925,6 +2045,9 @@ def _set_citation_style_impl(style, locale, save):
         out["bibliography"] = bib
     if scanned["style"].get("title") and scanned["style"]["title"] != info["title"]:
         out["was"] = scanned["style"]["title"]
+    if desktop_mode is not None:
+        out["desktop_style_removed"] = ("The Mendeley Desktop footnote style the document named (its "
+                                        f"\"{desktop_notes.STYLE_PROPERTY}\" property) was taken out.")
     out["note"] = ("The document was saved, closed and opened again to write Mendeley Cite's "
                    "settings, so Undo starts afresh.")
     return out
@@ -1962,6 +2085,22 @@ def _set_desktop_note_style(path: str, style_id: str, info: dict) -> dict:
             if k in settled:
                 out[k] = settled[k]
     return out
+
+
+async def off_word(impl) -> str:
+    """A tool that does not touch Word (the browser sign-in, Mendeley's web API),
+    run on a thread of its own, outside Word's queue: its waits are not Word's,
+    so no Word timeout cuts them short or takes Word for stuck."""
+    from ...utils.offload import run_offloaded
+
+    def go() -> str:
+        try:
+            return json.dumps(impl(), ensure_ascii=False)
+        except Exception as exc:  # answered, never swallowed
+            logger.debug("%s failed", impl.__name__, exc_info=True)
+            return json.dumps({"error": str(exc) or exc.__class__.__name__}, ensure_ascii=False)
+
+    return await run_offloaded(go)
 
 
 def _mendeley_sign_in_impl():
@@ -2125,14 +2264,15 @@ def register(mcp) -> None:
         WORD_MENDELEY_CLIENT_ID or ~/.config/ms-word-mcp/mendeley-app.json;
         without one it says how to register it). With the id alone it lasts an
         hour; with the app's secret too, it is renewed as it expires. The
-        library on this computer, BibTeX files and DOI/PubMed lookups need no app."""
-        return await call(_mendeley_sign_in_impl)
+        library on this computer, BibTeX files and DOI/PubMed lookups need no app.
+        It waits for the browser up to five minutes, outside Word's queue."""
+        return await off_word(_mendeley_sign_in_impl)
 
     @mcp.tool(name="word_list_mendeley_groups", annotations=annotations("List Mendeley groups", READ_ONLY))
     async def word_list_mendeley_groups(params: Input) -> str:
         """The Mendeley groups the signed-in user belongs to: their names and ids,
         for `group` in word_find_references, word_insert_citation and word_set_citation."""
-        return await call(_list_mendeley_groups_impl)
+        return await off_word(_list_mendeley_groups_impl)
 
     @mcp.tool(name="word_protect_citations", annotations=annotations("Protect citations", WRITES))
     async def word_protect_citations(params: ProtectCitationsInput) -> str:

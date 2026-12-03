@@ -26,6 +26,7 @@ def run(lc) -> None:
     style_change_steps(lc)
     style_steps(lc)
     format_steps(lc)
+    review_steps(lc)
 
 
 def citation_steps(lc) -> None:
@@ -574,6 +575,9 @@ def desktop_note_steps(lc) -> None:
         codes = [f["code"] for f in lc.fields.field_list("CSL_BIBLIOGRAPHY")]
         lc.record("the bibliography's code is Desktop's, beginning with ADDIN", codes == [M.DESKTOP_BIBLIOGRAPHY], codes)
         lc.step("save", lc.documents._save_document_impl)
+        lc.step("an in-text style is refused for footnote citations", M._set_citation_style_impl, "apa", None,
+                False, check=lambda o: "footnote_citations='to_text'" in o.get("error", "")
+                and "Nothing was changed" in o["error"])
         with zipfile.ZipFile(path) as z:
             notes_xml = z.read("word/footnotes.xml").decode("utf-8")
             body = z.read("word/document.xml").decode("utf-8")
@@ -599,3 +603,121 @@ def fmt_saved(path: str) -> dict:
     from ms_word_mcp.extensions.mendeley import formats as fmt
 
     return fmt.saved_settings(path)["custom"]
+
+
+PLAIN_NUMBERS = """<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" default-locale="en-US">
+  <info><title>Plain numbers</title><id>plain-numbers</id><updated>2026-12-03T00:00:00+00:00</updated></info>
+  <citation><layout delimiter=","><text variable="citation-number"/></layout></citation>
+  <bibliography><layout><text variable="citation-number" suffix=". "/><text variable="title"/></layout></bibliography>
+</style>
+"""
+
+
+class _failing_after:
+    """The renderer failing from its (calls+1)-th render on, while in the block:
+    a render that worked before the document was changed and fails after."""
+
+    def __init__(self, calls: int):
+        self.calls, self.seen = calls, 0
+
+    def __enter__(self):
+        from ms_word_mcp.extensions.mendeley import render as R
+
+        self.real = R.render
+
+        def render(*a, **k):
+            self.seen += 1
+            if self.seen > self.calls:
+                raise R.Unavailable("the locale could not be had (made to fail by the live check)")
+            return self.real(*a, **k)
+
+        R.render = render
+        return self
+
+    def __exit__(self, *exc):
+        from ms_word_mcp.extensions.mendeley import render as R
+
+        R.render = self.real
+
+
+def review_steps(lc) -> None:
+    """What Codex's review of #50 found, in a real Word: a citation that cannot be
+    rendered leaves nothing behind; a refresh takes formatting off a citation
+    whose text stays; a footnote style named with nothing cited gives way to an
+    in-text one."""
+    import os
+
+    bib = str(F.BIB)
+    folder = lc.test_folder()
+    plain = folder / "plain-numbers.csl"
+    plain.write_text(PLAIN_NUMBERS, encoding="utf-8")
+    path = str(folder / "mendeley-review.docx")
+    if os.path.exists(path):
+        os.remove(path)
+    other = lc.step("a saved document for the review's fixes", lc.documents._create_document_impl, None, path)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("two paragraphs", lc.text._insert_paragraphs_impl,
+                [{"text": "Heat harms.", "style": "Normal"}, {"text": "Purines signal.", "style": "Normal"}],
+                None, None)
+        with _failing_after(0):
+            lc.step("a citation that cannot be rendered is not inserted", M._insert_citation_impl,
+                    1, ["Ebi2021"], None, None, "end", bib, False, [], False, "nature", undo="Insert citation",
+                    check=lambda o: "Nothing was changed" in o.get("error", "") and M.citations() == [])
+        with _failing_after(1):
+            lc.step("one whose rendering fails once inserted is taken out again",
+                    M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end", bib, False, [],
+                    False, "nature", undo="Insert citation",
+                    check=lambda o: "Nothing was changed" in o.get("error", "") and M.citations() == []
+                    and cc.controls() == [])
+        first = lc.step("a citation in Nature, superscript", M._insert_citation_impl, 1, ["Ebi2021"], None, None,
+                        "end", bib, False, [], False, "nature", undo="Insert citation",
+                        check=lambda o: o.get("text") == "1" and _superscript(*_span(M.citations()[0])))
+        if "error" in first:
+            return
+        with _failing_after(1):
+            lc.step("a text of its own whose rendering fails is put back", M._set_citation_impl,
+                    1, [], [], [], None, False, "see 1", False, "nature", undo="Change citation",
+                    check=lambda o: "Nothing was changed" in o.get("error", "")
+                    and [c["text"] for c in M.citations()] == ["1"] and not M.own(M.citations()[0]))
+        lc.step("refreshed in a style of plain numbers: the same text, no longer superscript",
+                M._refresh_citations_impl, False, None, str(plain), undo="Refresh citations",
+                check=lambda o: o.get("rewritten") == 0 and [c["text"] for c in M.citations()] == ["1"]
+                and not _superscript(*_span(M.citations()[0])))
+        lc.step("close the document for the review's fixes", lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+
+    path = str(folder / "mendeley-review-styles.docx")
+    if os.path.exists(path):
+        os.remove(path)
+    was = os.environ.get("WORD_MENDELEY_DESKTOP_STYLES")
+    os.environ["WORD_MENDELEY_DESKTOP_STYLES"] = str(F.DATA / "desktop-styles")
+    other = lc.step("a saved document for a footnote style, then an in-text one",
+                    lc.documents._create_document_impl, None, path)
+    if "error" in other:
+        return
+    token = lc.call_document.set(other["full_name"])
+    try:
+        lc.step("a paragraph", lc.text._insert_paragraphs_impl, [{"text": "Heat harms.", "style": "Normal"}],
+                None, None)
+        lc.step("a footnote style, nothing cited yet", M._set_citation_style_impl,
+                "chicago-fullnote-bibliography", None, True, check=lambda o: o.get("format") == "note")
+        lc.step("then APA: the footnote style goes", M._set_citation_style_impl, "apa", None, True,
+                check=lambda o: o.get("format") == "author-date" and "desktop_style_removed" in o)
+        lc.record("the file names no Desktop footnote style",
+                  "Mendeley Citation Style_1" not in fmt_saved(path), fmt_saved(path))
+        lc.step("a citation now in APA, in the text", M._insert_citation_impl, 1, ["Ebi2021"], None, None, "end",
+                bib, False, [], undo="Insert citation",
+                check=lambda o: o.get("text") == "(Ebi et al., 2021)" and "note" not in o)
+        lc.step("close the document for a footnote style, then an in-text one",
+                lc.documents._close_document_impl, False)
+    finally:
+        lc.call_document.reset(token)
+        if was is None:
+            os.environ.pop("WORD_MENDELEY_DESKTOP_STYLES", None)
+        else:
+            os.environ["WORD_MENDELEY_DESKTOP_STYLES"] = was
