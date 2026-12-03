@@ -70,8 +70,22 @@ def _broken(name: str, why: str) -> None:
 
 def unmet(module) -> list[str]:
     """What an extension needs that is not installed: each as its fix."""
-    return [how for mod, how in getattr(module, "REQUIRES", {}).items()
-            if importlib.util.find_spec(mod) is None]
+    return [how for mod, how in getattr(module, "REQUIRES", {}).items() if not _installed(mod)]
+
+
+def _installed(mod: str) -> bool:
+    """Whether `mod` can be imported. A dotted name whose parent package is
+    missing makes find_spec raise rather than answer None (Codex, on #49)."""
+    try:
+        return importlib.util.find_spec(mod) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _registry(mcp) -> dict | None:
+    """The server's tools by name (the SDK's ToolManager._tools, in mcp 1.x and
+    2.x alike), or None for a stand-in without one."""
+    return getattr(getattr(mcp, "_tool_manager", None), "_tools", None)
 
 
 def wanted(value: str | None, names: list[str]) -> tuple[list[str], list[str]]:
@@ -102,9 +116,16 @@ def load(mcp, areas: dict) -> dict:
             logger.warning("Extension %s is not loaded: %s.", name, why)
             _broken(name, why)
             continue
+        tools = _registry(mcp)
+        before = dict(tools) if tools is not None else None
         try:
             module.register(mcp)
         except Exception as exc:  # noqa: BLE001 - the server starts without it
+            if before is not None:
+                # The tools it added before failing go too: a broken extension is
+                # neither in the catalog nor callable (Codex, on #49).
+                tools.clear()
+                tools.update(before)
             logger.warning("Extension %s could not register its tools: %s", name, exc)
             _broken(name, f"it could not register its tools: {exc}")
             continue

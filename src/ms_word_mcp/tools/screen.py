@@ -340,6 +340,9 @@ def _mac_get_page_image(page, paragraph_index):
             if at is not None:
                 page = int(source.paragraphs[at].text_object.get_range_information(
                     information_type=k.active_end_page_number) or page)
+            else:
+                # Not found in the copy: its page in the document, within the copy's.
+                page = min(page, int(total))
         if page > int(total):
             _mac_close_copy(word.get_app(), source, active)
             raise ValueError(f"There is no page {page} once the comments and tracked "

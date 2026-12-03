@@ -28,6 +28,6 @@ another conversation has chosen.
 | Tracked changes | `word_set_track_changes`, `word_list_revisions`, `word_accept_revisions`, `word_reject_revisions` |
 | Comments | `word_add_comment`, `word_list_comments`, `word_reply_to_comment`, `word_resolve_comment`, `word_delete_comments` |
 | Checks | `word_check_document` (a health check before sending), `word_check_spelling`, `word_set_language` |
-| View | `word_get_view`, `word_set_view` |
+| View | `word_get_view`, `word_set_view`, `word_follow_edits` |
 | Seeing a page | `word_get_page_image`: a picture of a page as Word lays it out, so the model can check the layout |
 | Undo | `word_undo`, `word_redo` |

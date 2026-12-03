@@ -204,7 +204,8 @@ INSTRUCTIONS = """
 The user may be writing in the same document while you work. These tools
 write through ranges, never through the user's cursor or selection, and
 scroll the window to what they changed so the user can follow. Do not ask the
-user to stop typing.
+user to stop typing. If the user asks that their window not move, call
+`word_follow_edits` with `on` false (and true when they want it back).
 
 ## A good order of work
 

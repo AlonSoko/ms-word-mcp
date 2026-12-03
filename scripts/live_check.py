@@ -46,7 +46,7 @@ def record(label, ok, out):
     text = json.dumps(out, ensure_ascii=False)
     # A failure is printed whole, its warnings first, so nothing that
     # explains it is cut off.
-    if not ok and "warnings" in out:
+    if not ok and isinstance(out, dict) and "warnings" in out:
         print("      warnings: " + json.dumps(out["warnings"], ensure_ascii=False))
     print("      " + (text if not ok else text[:600]))
     return out
@@ -306,6 +306,8 @@ def run_steps(path: str) -> None:
     run_header_shape_section_steps()
     run_move_anchor_steps()
     run_content_control_steps()
+    run_bridge_pipe_steps()
+    run_caption_steps()
     run_unlink_field_steps()
     run_note_field_steps()
     run_direction_steps()
@@ -1081,7 +1083,8 @@ def run_bridge_steps() -> None:
         step("track changes off", revisions._set_track_changes_impl, False, undo="Track changes")
         _bridge_usable()  # loaded on first use
         if step("the bridge is loaded", documents._get_app_info_impl,
-                check=lambda o: o["vba_bridge"] == "on").get("vba_bridge") != "on":
+                check=lambda o: o["vba_bridge"] == "on"
+                and o["vba_bridge_version"] == backend.bridge.VERSION).get("vba_bridge") != "on":
             step("close the document of the bridge", documents._close_document_impl, False)
             return
         timed = {}
@@ -1376,6 +1379,13 @@ def run_view_steps() -> None:
              check=lambda o: o.get("view") == "print" and o.get("zoom") == 100)
         step("the view read back", view._get_view_impl,
              check=lambda o: (o.get("view"), o.get("zoom")) == ("print", 100))
+        # Not a call into Word: the server's own setting, changed in a conversation.
+        off = view.follow_edits_answer(False)
+        record("following edits turned off in the conversation", off["follow_edits"] is False, off)
+        step("and read with the view", view._get_view_impl,
+             check=lambda o: o.get("follow_edits") is False)
+        on = view.follow_edits_answer(True)
+        record("and on again", on["follow_edits"] is True, on)
         step("close the document for the view", documents._close_document_impl, False)
     finally:
         call_document.reset(token)
@@ -2062,6 +2072,19 @@ def run_list_of_figures_steps() -> None:
         step("a third figure caption", references._insert_caption_impl, "Later", "Figure", ": ",
              None, None, count, None, undo="Insert caption",
              check=lambda o: o.get("number") == "3")
+        # The list of figures starts in paragraph 2, after the heading.
+        step("only the paragraphs of the list of figures brought up to date",
+             fields._update_fields_impl, "tables_of_contents", 1, 3, undo="Update fields",
+             check=lambda o: o.get("updated", 0) >= 1)
+        step("and it holds the third", text._find_replace_impl, "Later", None, True,
+             False, False, check=lambda o: o.get("matches", 0) >= 2)
+        step("a fourth figure caption", references._insert_caption_impl, "Latest", "Figure", ": ",
+             None, None, json.loads(_common.run(text._get_document_info_impl))["paragraphs"], None,
+             undo="Insert caption", check=lambda o: o.get("number") == "4")
+        step("every field of paragraphs 1 to 3 brought up to date", fields._update_fields_impl,
+             "all", 1, 3, undo="Update fields", check=lambda o: o.get("updated", 0) >= 1)
+        step("and the list holds the fourth", text._find_replace_impl, "Latest", None, True,
+             False, False, check=lambda o: o.get("matches", 0) >= 2)
         step("the lists brought up to date", fields._update_fields_impl, "tables_of_contents", None,
              None, undo="Update fields", check=lambda o: o.get("updated", 0) >= 2)
         step("the list of figures holds the third", text._find_replace_impl, "Later", None, True,
@@ -2796,14 +2819,91 @@ def _refused(make) -> bool:
     return False
 
 
+def run_bridge_pipe_steps() -> None:
+    """A "|" in what the bridge reads back (a content control's title, text and
+    tag; a field's code and result) goes encoded: it separates an answer's fields
+    (Codex, on #46)."""
+    from ms_word_mcp.tools import content_controls as cc
+
+    other = step("a document for pipes", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        step("two paragraphs", text._insert_paragraphs_impl,
+             [{"text": "Control: ", "style": "Normal"}, {"text": "Field: ", "style": "Normal"}], None, None)
+        step("a control whose title, text and tag hold a pipe", cc._insert_content_control_impl, 1, "x|y",
+             "rich_text", "t|1", "A|B", False, False, None, None, "end", None, undo="Insert content control")
+        step("read back as written", cc._list_content_controls_impl, None, 1, 10, True,
+             check=lambda o: [(c.get("title"), c.get("text"), c.get("tag")) for c in o.get("controls", [])]
+             == [("A|B", "x|y", "t|1")])
+        step('a field QUOTE "A|B"', fields._insert_field_impl, 2, 'QUOTE "A|B"', "end", None,
+             undo="Insert field")
+        step("listed whole", fields._list_fields_impl, None, None,
+             check=lambda o: any("A|B" in f.get("code", "") for f in o.get("fields", [])))
+        step("and turned into its text", fields._unlink_fields_impl, "QUOTE", None, True,
+             undo="Unlink fields", check=lambda o: o.get("unlinked") == 1)
+        step("the paragraph reads it", text._get_paragraphs_impl, 2, 2, False,
+             check=lambda o: o["paragraphs"][0]["text"] == "Field: A|B")
+        step("close the document for pipes", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
+def run_caption_steps() -> None:
+    """Windows: a document never saved and exported to a PDF answers an empty Name
+    and FullName; the bridge finds it by its window's caption, as the server names
+    it (Codex, on #47)."""
+    if backend.IS_MACOS:
+        return
+    from ms_word_mcp.tools import _vba
+
+    other = step("a document never saved", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    token = call_document.set(other["full_name"])
+    try:
+        step("a paragraph", text._insert_paragraphs_impl, [{"text": "Find me here.", "style": "Normal"}],
+             None, None)
+        pdf = os.path.join(tempfile.gettempdir(), "ms-word-mcp-caption.pdf")
+        step("exported to a PDF", documents._save_document_as_impl, pdf, True,
+             check=lambda o: o.get("bytes", 0) > 0)
+        from ms_word_mcp.backend.com import names_of
+
+        name = names_of(backend.word.document())[1]
+        try:
+            got = _vba.Remote(name, "Content").Text
+            record(f"the bridge finds it by its caption ({name!r})", "Find me here." in got, got)
+        except Exception as exc:  # noqa: BLE001 - the step's own failure
+            record(f"the bridge finds it by its caption ({name!r})", False, str(exc))
+        step("find and replace works on it", text._find_replace_impl, "Find", "Found", False, False, False,
+             undo="Find and replace", check=lambda o: o.get("replaced") == 1)
+        try:
+            os.remove(pdf)
+        except OSError:
+            pass
+        step("close the document never saved", documents._close_document_impl, False)
+    finally:
+        call_document.reset(token)
+
+
 def run_extension_steps() -> None:
     """Each extension's own live steps: extensions/<name>/tests/live.py, whose
-    run(lc) gets this module for step(), call_document and the tool modules."""
+    run(lc) gets this module for step(), call_document and the tool modules.
+    Only the extensions WORD_EXTENSIONS names, as the server loads them (Codex,
+    on #49): WORD_EXTENSIONS=mendeley runs Mendeley's."""
     import importlib
 
     from ms_word_mcp import extensions
 
-    for name, module in sorted(extensions.available().items()):
+    modules = extensions.available()
+    chosen, _ = extensions.wanted(os.getenv(extensions.SETTING), list(modules))
+    for name in sorted(chosen):
+        module = modules[name]
+        needs = extensions.unmet(module)
+        if needs:
+            record(f"extension {name}: what it needs is installed", False, "; ".join(needs))
+            continue
         try:
             live = importlib.import_module(f"{module.__name__}.tests.live")
         except ModuleNotFoundError as exc:

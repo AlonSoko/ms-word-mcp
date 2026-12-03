@@ -312,6 +312,14 @@ def _kind(code: str) -> str:
     return word or "?"
 
 
+def figure_number(doc, field) -> int:
+    """Which list of figures `field` is, from 1, in the order of the document's
+    list-of-figures fields: the order TablesOfFigures numbers them in."""
+    at = field.Code.Start
+    return 1 + sum(1 for f in _fields_in(doc, None, None)
+                   if is_list_of_figures(f.Code.Text) and f.Code.Start < at)
+
+
 def _update_fields_impl(what, start, end):
     doc = backend.word.document()
     updated, failed, skipped = [], [], []
@@ -352,6 +360,11 @@ def _update_fields_impl(what, start, end):
         kept = [] if _common.ALLOW_ACTIVE_FIELDS else [
             f for f in (fields.Item(i) for i in range(1, count + 1)) if active_kind(f.Code.Text)]
         skipped = [active_kind(f.Code.Text) for f in kept]
+        # Lists of figures in the paragraphs, by number, read before anything is
+        # rebuilt: Fields.Update leaves them as they were, as Field.Update does.
+        figures_here = [] if start is None else [
+            figure_number(doc, f) for f in (fields.Item(i) for i in range(1, count + 1))
+            if is_list_of_figures(f.Code.Text) and may_update(f.Code.Text)]
         locked = [f for f in kept if not f.Locked]
         for f in locked:
             f.Locked = True
@@ -364,7 +377,14 @@ def _update_fields_impl(what, start, end):
         updated = [f"{count} fields"] if count else []
         if first_error:
             failed.append(f"field {first_error} and possibly some after it")
+        for n in sorted(set(figures_here), reverse=True):
+            try:
+                doc.TablesOfFigures.Item(n).Update()
+                updated.append(f"list of figures {n}")
+            except Exception as exc:  # noqa: BLE001 - reported
+                failed.append(f"list of figures {n}: {exc}")
     else:
+        figures_here = []  # lists of figures in the paragraphs, by number
         for i, f in enumerate(_fields_in(doc, start, end), start=1):
             kind = _kind(f.Code.Text)
             if what == "numbers" and kind != "SEQ":
@@ -376,28 +396,48 @@ def _update_fields_impl(what, start, end):
             if not may_update(f.Code.Text):
                 skipped.append(active_kind(f.Code.Text))
                 continue
+            if start is not None and is_list_of_figures(f.Code.Text) and \
+                    what in ("tables_of_contents", "page_numbers", "all"):
+                # Field.Update left a list of figures as it was (measured on
+                # Windows, 2026-12-02): it is rebuilt as a list of figures,
+                # TablesOfFigures numbering them in the order of their fields,
+                # after the other fields (below): rebuilding one deleted the
+                # Field objects listed after it.
+                figures_here.append(figure_number(doc, f))
+                continue
             # Field.Update answers True when the update worked (the page's own
             # example tests for it).
             ok = f.Update()
             (updated if ok in (True, 1, -1, None) else failed).append(f"{kind} field {i}")
+        # From the last back, which leaves the places of those before as they were.
+        for n in sorted(set(figures_here), reverse=True):
+            try:
+                one = doc.TablesOfFigures.Item(n)
+                one.UpdatePageNumbers() if what == "page_numbers" else one.Update()
+                updated.append(f"list of figures {n}")
+            except Exception as exc:  # noqa: BLE001 - reported
+                failed.append(f"list of figures {n}: {exc}")
     if what in ("tables_of_contents", "page_numbers", "all") and start is None:
-        # A list of figures is not among TablesOfContents. Its field is checked
-        # as any other is: one holding a field that reaches outside the
-        # document (INCLUDETEXT inside it, say) is left as it was. The lists
-        # run in the order of their TOC fields.
-        figures = doc.TablesOfFigures
-        codes = [f.Code.Text for f in _fields_in(doc, None, None)
+        # A list of figures is not among TablesOfContents. TablesOfFigures
+        # numbers them in the order of their fields; they are rebuilt from the
+        # last back, which leaves the places of those before as they were.
+        # Its field is checked as any other is: one holding a field that reaches
+        # outside the document (INCLUDETEXT inside it, say) is left as it was.
+        lists = [f.Code.Text for f in _fields_in(doc, None, None)
                  if _kind(f.Code.Text) == "TOC" and is_list_of_figures(f.Code.Text)]
-        for i in range(1, figures.Count + 1):
-            if i <= len(codes) and not may_update(codes[i - 1]):
-                skipped.append(active_kind(codes[i - 1]))
+        figures = doc.TablesOfFigures
+        done = []
+        for n in range(figures.Count, 0, -1):
+            if n <= len(lists) and not may_update(lists[n - 1]):
+                skipped.append(active_kind(lists[n - 1]))
                 continue
             try:
-                figures.Item(i).UpdatePageNumbers() if what == "page_numbers" else \
-                    figures.Item(i).Update()
-                updated.append(f"list of figures {i}")
+                one = figures.Item(n)
+                one.UpdatePageNumbers() if what == "page_numbers" else one.Update()
+                done.append(f"list of figures {n}")
             except Exception as exc:  # noqa: BLE001 - reported
-                failed.append(f"list of figures {i}: {exc}")
+                failed.append(f"list of figures {n}: {exc}")
+        updated += reversed(done)
     total = count if what == "all" else len(updated)
     result = {"success": True, "updated": total, "which": updated[:50]}
     warnings = [f"Not updated: {', '.join(failed[:20])}."] if failed else []
@@ -573,12 +613,16 @@ def _mac_update_fields(what, start, end):
         lo, hi = m._bounds(doc, s)[0], m._bounds(doc, e)[1]
     updated, failed, skipped = [], [], []
     figure_codes = []  # the lists of figures' codes, in the order of their fields
+    figures_here = []  # which of them (from 1) are within the paragraphs asked for
     for i, f in enumerate(_mac_fields(doc), start=1):
         code = f.field_code.content.get()
         kind = _kind(code)
+        inside = lo is None or lo <= f.field_code.start_of_content.get() < hi
         if kind == "TOC" and is_list_of_figures(code):
             figure_codes.append(code)
-        if lo is not None and not lo <= f.field_code.start_of_content.get() < hi:
+            if inside:
+                figures_here.append(len(figure_codes))
+        if not inside:
             continue
         if what == "numbers" and kind != "SEQ":
             continue
@@ -596,11 +640,15 @@ def _mac_update_fields(what, start, end):
             updated.append(f"{kind} field {i}")
         except Exception as exc:  # noqa: BLE001 - reported
             failed.append(f"{kind} field {i}: {str(exc).splitlines()[0]}")
-    if what in ("tables_of_contents", "page_numbers", "all") and start is None:
-        # A list of figures is rebuilt through its `table of figures` (measured).
+    if what in ("tables_of_contents", "page_numbers", "all"):
+        # A list of figures is rebuilt through its `table of figures` (measured),
+        # those within the paragraphs asked for when they are given. The lists
+        # run in the order of their fields.
         from appscript import k
 
         for i in range(1, int(doc.count(each=k.table_of_figures)) + 1):
+            if start is not None and i not in figures_here:
+                continue
             # Checked as any other field is (above, on Windows).
             if i <= len(figure_codes) and not may_update(figure_codes[i - 1]):
                 skipped.append(active_kind(figure_codes[i - 1]))

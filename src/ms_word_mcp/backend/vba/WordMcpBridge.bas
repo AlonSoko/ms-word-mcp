@@ -18,7 +18,7 @@ Option Explicit
 
 ' Raise it, and VERSION in backend/bridge.py, with any change to this module:
 ' a server that finds another version loaded in Word replaces it.
-Public Const BRIDGE_VERSION As String = "9"
+Public Const BRIDGE_VERSION As String = "10"
 Private Const REQUEST_FILE As String = "ms-word-mcp-bridge.request"
 Private Const ANSWER_FILE As String = "ms-word-mcp-bridge.answer"
 Private Const TEMPLATE_FILE As String = "ms-word-mcp-bridge.dotm"
@@ -93,6 +93,19 @@ Private Function FindDocument(wanted As String) As Document
         If d.Name = wanted Then
             Set FindDocument = d
             Exit Function
+        End If
+    Next d
+    ' A document never saved and exported to a PDF answers an empty Name and
+    ' FullName on Windows until it is closed; the server then names it by its
+    ' first window's caption (backend/com.py names_of), and so does this.
+    For Each d In Documents
+        If Len(d.Name) = 0 And Len(d.FullName) = 0 Then
+            If d.Windows.Count > 0 Then
+                If d.Windows(1).Caption = wanted Then
+                    Set FindDocument = d
+                    Exit Function
+                End If
+            End If
         End If
     Next d
     Err.Raise 5, , "No open document is called " & wanted
@@ -503,7 +516,9 @@ End Function
 Private Function Wire(s As String) As String
     Dim i As Long
     For i = 1 To Len(s)
-        If AscW(Mid$(s, i, 1)) > 126 Or AscW(Mid$(s, i, 1)) < 32 Then
+        ' 124: "|", which separates the fields of an answer's line (a title "A|B"
+        ' read as it was shifted every field after it)
+        If AscW(Mid$(s, i, 1)) > 126 Or AscW(Mid$(s, i, 1)) < 32 Or AscW(Mid$(s, i, 1)) = 124 Then
             Wire = "e:" & Encode(s)
             Exit Function
         End If

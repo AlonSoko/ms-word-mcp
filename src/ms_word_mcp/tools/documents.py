@@ -29,6 +29,16 @@ def vba_bridge_state(word) -> str:
     return vba.state() if vba is not None else "off (this server has none)"
 
 
+def vba_bridge_version(word) -> str | None:
+    """The version of the bridge's template this server loads (BRIDGE_VERSION in
+    WordMcpBridge.bas), so a session can tell which one it has; None without one."""
+    if getattr(word, "vba", None) is None:
+        return None
+    from ..backend import bridge
+
+    return bridge.VERSION
+
+
 def _doc_summary(doc) -> dict:
     name, full_name = names_of(doc)
     return {"name": name, "full_name": full_name, "saved": bool(doc.Saved),
@@ -65,6 +75,7 @@ def _get_app_info_impl():
         "target_document": word.target_full_name,
         "started_by_server": word.launched_by_us,
         "vba_bridge": vba_bridge_state(word),
+        "vba_bridge_version": vba_bridge_version(word),
         "extensions": extensions_state(),
     }
 

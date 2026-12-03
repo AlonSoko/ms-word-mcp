@@ -8,11 +8,13 @@ names are from Word.sdef.
 
 from __future__ import annotations
 
+import json
 from typing import Literal
 
 from pydantic import Field, model_validator
 
 from .. import backend
+from . import _common
 from ._common import READ_ONLY, WRITES, Input, annotations, call, mac_impl
 
 VIEW_TYPES = {"print": 3, "web": 6, "draft": 1, "outline": 2, "reading": 7}
@@ -29,6 +31,27 @@ NO_READING_ON_MAC = (
 PAGE_FITS = {"none": 0, "whole_page": 1, "page_width": 2, "text_width": 3}
 PAGE_FITS_MAC = {"none": "page_fit_none", "whole_page": "page_fit_full_page",
                  "page_width": "page_fit_best_fit", "text_width": "page_fit_text_fit"}
+
+
+class FollowEditsInput(Input):
+    on: bool | None = Field(None, description=(
+        "true: each edit scrolls the document's window to it; false: the windows stay "
+        "where they are. Leave out to read the setting."))
+
+
+def follow_edits_answer(on: bool | None) -> dict:
+    """Turn following edits on or off for the rest of this server's run, or
+    read it. Starts as WORD_FOLLOW_EDITS says (on unless set to off). Word is
+    not asked anything."""
+    if on is not None:
+        _common.FOLLOW_EDITS = on
+    state = _common.FOLLOW_EDITS
+    return {"success": True, "follow_edits": state, "note": (
+        "Edits scroll the document's window to them; the user's cursor and selection "
+        "stay where they are. With a second window on the document (View > New Window), "
+        "only the last one follows." if state else
+        "Edits no longer scroll any window. word_follow_edits with on true turns it back.")
+        + " This holds for every conversation this server serves, until it stops."}
 
 
 class SetViewInput(Input):
@@ -72,7 +95,7 @@ def _read(view) -> dict:
 
 def _get_view_impl():
     doc = backend.word.document()
-    return {"success": True, **_read(_window(doc).View)}
+    return {"success": True, **_read(_window(doc).View), "follow_edits": _common.FOLLOW_EDITS}
 
 
 def _set_view_impl(zoom, fit, view):
@@ -116,7 +139,8 @@ def _mac_read(view) -> dict:
 @mac_impl(_get_view_impl)
 def _mac_get_view():
     doc = backend.word.document()
-    return {"success": True, **_mac_read(doc.active_window.view)}
+    return {"success": True, **_mac_read(doc.active_window.view),
+            "follow_edits": _common.FOLLOW_EDITS}
 
 
 @mac_impl(_set_view_impl)
@@ -153,6 +177,14 @@ def register(mcp) -> None:
     async def word_get_view() -> str:
         """The document window's view type, zoom percent and page fit."""
         return await call(_get_view_impl)
+
+    @mcp.tool(name="word_follow_edits", annotations=annotations("Follow edits", WRITES))
+    async def word_follow_edits(params: FollowEditsInput) -> str:
+        """Whether each edit scrolls the document's window to it, so the user
+        can watch the work land. On by default; turn it off when the user asks
+        that their window not move (they are reading or writing elsewhere),
+        and on again when they ask. Leave out `on` to read it."""
+        return json.dumps(follow_edits_answer(params.on), ensure_ascii=False)
 
     @mcp.tool(name="word_set_view", annotations=annotations("Set the view", WRITES))
     async def word_set_view(params: SetViewInput) -> str:

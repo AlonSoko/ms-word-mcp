@@ -58,7 +58,7 @@ file:
 | `extensions/<name>/__init__.py` | the extension |
 | `extensions/<name>/README.md` | its tools and how they work |
 | `extensions/<name>/tests/` | its unit tests (`test_*.py`): `pytest` runs them with the core's |
-| `extensions/<name>/tests/live.py` | `run(lc)`: its live steps, which `scripts/live_check.py` runs for every extension, with itself as `lc` (`lc.step`, `lc.call_document`, the tool modules) |
+| `extensions/<name>/tests/live.py` | `run(lc)`: its live steps, which `scripts/live_check.py` runs for each extension `WORD_EXTENSIONS` names (`WORD_EXTENSIONS=all` for every one), with itself as `lc` (`lc.step`, `lc.call_document`, the tool modules) |
 
 The wheel leaves each extension's `tests/` out.
 

@@ -250,6 +250,7 @@ def get_app_info():
             "target_document": word.target_full_name,
             "started_by_server": word.launched_by_us,
             "vba_bridge": documents.vba_bridge_state(word),
+            "vba_bridge_version": documents.vba_bridge_version(word),
             "extensions": documents.extensions_state()}
 
 
