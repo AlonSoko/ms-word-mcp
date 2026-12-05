@@ -21,6 +21,7 @@ set up, how to tell that Word is busy, and how to connect.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import logging
 import queue
@@ -201,7 +202,9 @@ class Worker:
                 started = True
             self._local.document = job.document
             try:
-                job.future.set_result(self.run_call(job))
+                with self.deletions_inline():
+                    result = self.run_call(job)
+                job.future.set_result(result)
                 return
             except BaseException as exc:  # noqa: BLE001 - every outcome reaches the caller
                 if not self.is_busy_error(exc):
@@ -223,6 +226,19 @@ class Worker:
             time.sleep(min(self.busy_backoff[min(attempt, len(self.busy_backoff) - 1)],
                            remaining))
             attempt += 1
+
+    def deletions_inline(self):
+        """While a call runs, the call's document shows tracked deletions inline.
+
+        With changes shown in balloons (View.MarkupMode, wdBalloonRevisions),
+        Word leaves deleted words out of the document's text and does not count
+        a deleted paragraph as one of its own: it reads as part of the next, so
+        paragraph numbers would depend on the user's view (measured on both
+        platforms, docs/PROBES.md). Subclasses switch such a window to deletions
+        inline (wdMixedRevisions: comments and formatting stay in balloons) for
+        the call, and back after it. Never raises: a call is not refused for it.
+        """
+        return contextlib.nullcontext()
 
     def run_call(self, job: _Job) -> Any:
         """Run the job's function. Subclasses wrap it in an undo step."""
