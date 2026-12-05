@@ -36,6 +36,7 @@ import os
 import re
 import sqlite3
 import uuid
+import zipfile
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -282,10 +283,15 @@ def parse_bibtex(text: str) -> list[dict]:
                 j += 1
                 break
             eq = text.find("=", j)
+            if eq < 0:  # a field with no "=": the entry is cut short, and nothing follows
+                j = n
+                break
             name = text[j:eq].strip().lower()
             j = eq + 1
-            while text[j] in " \t\r\n":
+            while j < n and text[j] in " \t\r\n":
                 j += 1
+            if j >= n:
+                break
             if text[j] == "{":
                 depth, k = 0, j
                 while k < n:
@@ -448,12 +454,21 @@ def library_note() -> str | None:
 
 
 def library_id(item: dict, ids: dict[str, str]) -> str | None:
-    for key in (("doi:" + norm_doi(item["DOI"])) if item.get("DOI") else None,
-                ("pmid:" + str(item["PMID"])) if item.get("PMID") else None,
-                title_key(item.get("title", ""))):
+    doi = ("doi:" + norm_doi(item["DOI"])) if item.get("DOI") else None
+    pmid = ("pmid:" + str(item["PMID"])) if item.get("PMID") else None
+    for key in (doi, pmid):
         if key and key in ids:
             return ids[key]
-    return None
+    title = title_key(item.get("title", ""))
+    if not title or title not in ids:
+        return None
+    found = ids[title]
+    if doi or pmid:  # a title is taken only when the other's DOI and PMID do not say it is another work
+        theirs = {k for k, v in ids.items() if v == found and k.startswith(("doi:", "pmid:"))}
+        for mine, kind in ((doi, "doi:"), (pmid, "pmid:")):
+            if mine and any(k.startswith(kind) for k in theirs):
+                return None
+    return found
 
 
 def item_keys(items: dict[str, dict], titles: bool = True) -> dict[str, str]:
@@ -868,7 +883,10 @@ def listing(cites: list[dict], start: int, limit: int, bibliography: bool,
             found: dict | None = None, eng: dict | None = None, why: str | None = None) -> dict:
     found = found or {}
     style = found.get("style") or dict(fmt.NUMERIC)
-    texts = rendered(cites, eng) if eng else {}
+    try:  # reading needs no rendering: when it fails, after_refresh is not predicted
+        texts = rendered(cites, eng) if eng else {}
+    except ValueError as exc:
+        texts, eng, why = {}, None, f"after_refresh is not predicted: {exc}"
     expected = [None if own(c) or i not in texts else texts[i][0] for i, c in enumerate(cites)]
     shown = [citation_view(c, e) for c, e in zip(cites, expected)
              if start <= c["number"] < start + limit]
@@ -1018,7 +1036,7 @@ def _settings() -> tuple[dict | None, str | None]:
         return None, "the document has not been saved, and what Mendeley keeps there is read from its file"
     try:
         settings = fmt.saved_settings(path)
-    except (OSError, KeyError, ValueError) as exc:  # not a .docx, or a damaged one
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:  # not a .docx (.doc, .rtf), or a damaged one
         return None, f"its file could not be read as a .docx ({exc})"
     if not saved:
         settings["note"] = ("Read from the file as last saved: the document has unsaved changes.")

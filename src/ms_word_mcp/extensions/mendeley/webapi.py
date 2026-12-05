@@ -206,10 +206,13 @@ def sign_in(open_browser=None, implicit: bool | None = None) -> dict:
         tok = {"access_token": got["access_token"], "token_type": got.get("token_type", "bearer"),
                "flow": "implicit", "expires_at": time.time() + int(got.get("expires_in", 3600)) - 60}
         _private_write(TOKEN_FILE, tok)
+        _LIBRARY.clear()  # perhaps another account: what was kept of the last one is not its
         return tok
     if "code" not in got:
         raise ApiError(f"Mendeley did not approve the sign-in ({got.get('error', 'no code')})")
-    return _token_request({"grant_type": "authorization_code", "code": got["code"], "redirect_uri": REDIRECT})
+    tok = _token_request({"grant_type": "authorization_code", "code": got["code"], "redirect_uri": REDIRECT})
+    _LIBRARY.clear()
+    return tok
 
 
 def access_token() -> str:

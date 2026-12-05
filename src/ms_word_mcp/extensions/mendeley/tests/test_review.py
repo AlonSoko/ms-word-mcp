@@ -217,3 +217,71 @@ def test_a_new_sign_in_takes_the_place_of_one_still_waiting(monkeypatch, tmp_pat
         W.sign_in(open_browser=lambda url: None)  # the port was free for it
     t.join(5)
     assert not t.is_alive() and "newer sign-in" in first["error"]
+
+
+# -- Codex's review of #52 (2026-12-06) ---------------------------------------------------------
+
+def test_a_title_is_not_taken_from_a_work_whose_doi_is_another():
+    ids = {"doi:10.1/a": "lib-a", "title:" + M.norm_title("Editorial"): "lib-a",
+           "title:" + M.norm_title("Notes"): "lib-n"}
+    assert M.library_id({"title": "Editorial", "DOI": "10.1/b"}, ids) is None
+    assert M.library_id({"title": "Editorial", "DOI": "10.1/a"}, ids) == "lib-a"
+    assert M.library_id({"title": "Editorial"}, ids) == "lib-a"
+    assert M.library_id({"title": "Notes", "DOI": "10.1/c"}, ids) == "lib-n"  # it has no DOI to disagree
+    ids["pmid:111"] = "lib-n"
+    assert M.library_id({"title": "Notes", "PMID": "222"}, ids) is None
+
+
+@pytest.mark.parametrize("text", ["@article{x, title", "@article{x, title = ", "@article{x, year = 2020, title"])
+def test_a_bibtex_entry_cut_short_ends_the_reading(text):
+    done = []
+    t = threading.Thread(target=lambda: done.append(M.parse_bibtex(text)), daemon=True)
+    t.start()
+    t.join(5)
+    assert done, "parse_bibtex did not return"
+    assert [e["key"] for e in done[0]] == ["x"]
+
+
+def test_a_saved_doc_or_rtf_is_read_without_settings(monkeypatch, tmp_path):
+    path = tmp_path / "old.doc"
+    path.write_bytes(b"\xd0\xcf\x11\xe0 not a zip")
+    monkeypatch.setattr(M, "_document_file", lambda: (str(path), True))
+    settings, why = M._settings()
+    assert settings is None and "could not be read as a .docx" in why
+
+
+def test_citations_are_listed_when_they_cannot_be_rendered(monkeypatch):
+    def fails(*a, **k):
+        raise ValueError("Mendeley Cite's text cannot be rendered here: offline. Nothing was changed.")
+    monkeypatch.setattr(M, "rendered", fails)
+    cite = {**control("c1", "[1]", 0), "format": "Mendeley Cite v3"}
+    out = M.listing([cite], 1, 10, False, {}, ENG, None)
+    assert out["success"] and out["count"] == 1 and "rendered_with" not in out
+    assert out["after_refresh_note"].startswith("after_refresh is not predicted")
+
+
+def test_a_sign_in_forgets_the_library_kept_for_the_last_account(monkeypatch, tmp_path):
+    import urllib.parse
+    import urllib.request
+
+    from ms_word_mcp.extensions.mendeley import webapi as W
+
+    monkeypatch.setattr(W, "TOKEN_FILE", str(tmp_path / "token.json"))
+    monkeypatch.setattr(W, "APP_FILE", str(tmp_path / "none.json"))
+    monkeypatch.setenv("WORD_MENDELEY_CLIENT_ID", "12345")
+    monkeypatch.delenv("WORD_MENDELEY_CLIENT_SECRET", raising=False)
+    monkeypatch.setattr(W, "PORT", 8661)
+    monkeypatch.setattr(W, "REDIRECT", "http://localhost:8661/mendeley/callback")
+    monkeypatch.setattr(W, "_LIBRARY", {"me": (time.time(), [{"id": "the-last-accounts"}])})
+
+    def browser(url):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+
+        def go():
+            urllib.request.urlopen("http://127.0.0.1:8661/mendeley/callback").read()
+            frag = urllib.parse.urlencode({"access_token": "tok", "expires_in": "3600", "state": q["state"]})
+            urllib.request.urlopen(f"http://127.0.0.1:8661/mendeley/fragment?{frag}").read()
+        threading.Thread(target=go).start()
+
+    W.sign_in(open_browser=browser)
+    assert W._LIBRARY == {}
