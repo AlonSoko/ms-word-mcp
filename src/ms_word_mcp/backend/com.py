@@ -119,13 +119,20 @@ class ComWord(Worker):
         switched = []
         try:
             windows = self.document().Windows
-            for i in range(1, windows.Count + 1):
+            count = windows.Count
+        except Exception:  # noqa: BLE001 - no document, or no Word: nothing to switch
+            logger.debug("Could not check the view's markup", exc_info=True)
+            count = 0
+        for i in range(1, count + 1):
+            # Each window on its own: one whose view cannot be asked does not
+            # leave the others in balloons.
+            try:
                 view = windows.Item(i).View
                 if view.MarkupMode == BALLOON_REVISIONS:
                     view.MarkupMode = MIXED_REVISIONS
                     switched.append(view)
-        except Exception:  # noqa: BLE001 - no document, or no Word: nothing to switch
-            logger.debug("Could not check the view's markup", exc_info=True)
+            except Exception:  # noqa: BLE001 - a window closed, or a view without markup
+                logger.debug("Could not check window %d's markup", i, exc_info=True)
         self._local.switched = switched
         try:
             yield

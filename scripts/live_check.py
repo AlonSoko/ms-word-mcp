@@ -804,6 +804,21 @@ def run_balloon_steps() -> None:
              check=lambda o: o["paragraphs"][0].get("deleted_text") == "to strike out ")
         folder = test_folder()
         folder.mkdir(exist_ok=True)
+        # Saved under another name in the call: the balloons come back on the
+        # document under its new name (the Mac's bridge knows it by name).
+        renamed = folder / "balloons-renamed.docx"
+        if renamed.exists():
+            renamed.unlink()
+        saved = step("saved under another name, in balloons", documents._save_document_as_impl,
+                     str(renamed), True, None, None, False,
+                     check=lambda o: o.get("bytes", 0) > 0 and o.get("document"))
+        if "error" not in saved:
+            name = saved["document"]
+            call_document.reset(token)
+            token = call_document.set(name)
+            view = _vba.Remote(name, "Windows/Item(n1)/View")
+            mode = view.MarkupMode
+            record("balloons back on the document under its new name", mode == 0, {"MarkupMode": mode})
         # A PDF with markup is drawn as the user sees the document: deletions in
         # balloons in the margin here, struck through in the text in the next
         # (each is looked at, the two compared).
@@ -816,8 +831,9 @@ def run_balloon_steps() -> None:
         step("the same with deletions inline, drawn inline", documents._save_document_as_impl,
              str(folder / "inline-markup.pdf"), True, None, None, True,
              check=lambda o: o.get("markup") is True and o.get("bytes", 0) > 0)
-        step("close the document shown with balloons", documents._close_document_impl, False)
     finally:
+        # Closed whatever failed above, so the steps after these do not land on it.
+        step("close the document shown with balloons", documents._close_document_impl, False)
         call_document.reset(token)
 
 

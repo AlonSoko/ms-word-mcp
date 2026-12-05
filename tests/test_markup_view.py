@@ -60,6 +60,22 @@ def test_windows_a_call_without_a_document_runs_as_it_is():
     assert ran == [True]
 
 
+def test_windows_a_window_that_cannot_be_asked_leaves_the_others_switched():
+    word, views = _windows_word(com.BALLOON_REVISIONS, com.BALLOON_REVISIONS)
+
+    class Broken:
+        @property
+        def MarkupMode(self):
+            raise OSError("this view has no markup")
+
+    items = [Broken(), views[1]]
+    word.document = lambda: SimpleNamespace(Windows=SimpleNamespace(
+        Count=2, Item=lambda i: SimpleNamespace(View=items[i - 1])))
+    with word.deletions_inline():
+        assert views[1].MarkupMode == com.MIXED_REVISIONS
+    assert views[1].MarkupMode == com.BALLOON_REVISIONS
+
+
 def test_windows_balloons_come_back_when_the_call_fails():
     word, (view,) = _windows_word(com.BALLOON_REVISIONS)
     try:
@@ -68,6 +84,14 @@ def test_windows_balloons_come_back_when_the_call_fails():
     except RuntimeError:
         pass
     assert view.MarkupMode == com.BALLOON_REVISIONS
+
+
+def _not_found(name):
+    """What the bridge raises for a name its macros do not know (bridge.call)."""
+    from ms_word_mcp.backend import bridge
+
+    return bridge.Unavailable(f"Word's macros cannot find this document by its name "
+                              f"({bridge.NOT_FOUND}{name})")
 
 
 def _mac_word(monkeypatch, mode, name="/d/Report.docx"):
@@ -87,8 +111,11 @@ def _mac_word(monkeypatch, mode, name="/d/Report.docx"):
             setattr(view, attr, value)
 
     monkeypatch.setattr(_vba, "Remote", Remote)
+    # The bridge on, whatever the shell running the tests says.
+    monkeypatch.delenv("WORD_VBA_BRIDGE", raising=False)
     word = object.__new__(mac.MacWord)
     word._local = threading.local()
+    word.target_full_name = name
     word._call_document_name = lambda: name
     return word, view, asked
 
@@ -113,8 +140,8 @@ def test_mac_inline_is_left_alone_and_no_document_asks_nothing(monkeypatch):
 
 
 def test_mac_with_the_bridge_off_nothing_is_switched(monkeypatch):
-    monkeypatch.setenv("WORD_VBA_BRIDGE", "off")
     word, view, asked = _mac_word(monkeypatch, mac.BALLOON_REVISIONS)
+    monkeypatch.setenv("WORD_VBA_BRIDGE", "off")
     with word.deletions_inline():
         pass
     assert asked == [] and view.MarkupMode == mac.BALLOON_REVISIONS
@@ -132,7 +159,7 @@ def test_mac_a_name_the_macros_do_not_know_is_resolved_first(monkeypatch):
     class Strict(plain):
         def __getattr__(self, attr):
             if asked[-1][0] == "Report":
-                raise bridge.BridgeError(bridge.NOT_FOUND + "Report")
+                raise _not_found("Report")
             return super().__getattr__(attr)
 
     monkeypatch.setattr(_vba, "Remote", Strict)
@@ -141,6 +168,81 @@ def test_mac_a_name_the_macros_do_not_know_is_resolved_first(monkeypatch):
         assert view.MarkupMode == mac.MIXED_REVISIONS
     assert view.MarkupMode == mac.BALLOON_REVISIONS
     assert [a[0] for a in asked] == ["Report", "/d/Report.docx"]
+
+
+def test_mac_balloons_come_back_after_the_call_saved_the_document_under_another_name(monkeypatch):
+    """word_save_document_as renames the document: the bridge no longer knows
+    the old name, and the view is found again by the target the call left."""
+    from ms_word_mcp.backend import bridge
+    from ms_word_mcp.tools import _vba
+
+    word, view, asked = _mac_word(monkeypatch, mac.BALLOON_REVISIONS)
+    plain = _vba.Remote
+
+    class Renamed(plain):
+        def __setattr__(self, attr, value):
+            if value == mac.BALLOON_REVISIONS and asked[-1][0] == "/d/Report.docx" and word.renamed:
+                raise _not_found("/d/Report.docx")
+            super().__setattr__(attr, value)
+
+    monkeypatch.setattr(_vba, "Remote", Renamed)
+    word.renamed = False
+    with word.deletions_inline():
+        word.renamed, word.target_full_name = True, "/d/Final.docx"
+    assert view.MarkupMode == mac.BALLOON_REVISIONS
+    assert [a[0] for a in asked] == ["/d/Report.docx", "/d/Final.docx"]
+
+
+def test_mac_a_document_closed_by_the_call_is_not_looked_for(monkeypatch):
+    from ms_word_mcp.backend import bridge
+    from ms_word_mcp.tools import _vba
+
+    word, view, asked = _mac_word(monkeypatch, mac.BALLOON_REVISIONS)
+    plain = _vba.Remote
+
+    class Closed(plain):
+        def __setattr__(self, attr, value):
+            if value == mac.BALLOON_REVISIONS:
+                raise _not_found("/d/Report.docx")
+            super().__setattr__(attr, value)
+
+    monkeypatch.setattr(_vba, "Remote", Closed)
+    with word.deletions_inline():
+        word.target_full_name = None  # word_close_document
+    assert len(asked) == 1
+
+
+# -- the worker runs every call inside deletions_inline -------------------------------------------
+
+def test_the_worker_runs_each_call_inside_deletions_inline():
+    import contextlib
+    from concurrent.futures import Future
+
+    from ms_word_mcp.backend import worker as W
+
+    order = []
+
+    class Fake(W.Worker):
+        def __init__(self):
+            self._local = threading.local()
+            self.busy_budget = 1
+
+        def wait_until_responsive(self, deadline):
+            pass
+
+        @contextlib.contextmanager
+        def deletions_inline(self):
+            order.append("switched")
+            yield
+            order.append("back")
+
+        def run_call(self, job):
+            order.append("call")
+            return "done"
+
+    job = SimpleNamespace(future=Future(), document=None, idempotent=True)
+    Fake()._run(job)
+    assert job.future.result() == "done" and order == ["switched", "call", "back"]
 
 
 # -- a PDF with markup is drawn as the user sees the document ---------------------------------------
