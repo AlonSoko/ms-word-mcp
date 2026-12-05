@@ -163,7 +163,8 @@ def run_steps(path: str) -> None:
         step("the new style takes nothing from where the cursor was",
              formatting._get_style_impl, style,
              check=lambda o: o["style"]["font"].get("character_spacing") == 0
-             and o["style"]["font"].get("latin_font") == "+本文のフォント")
+             # The theme's body font, named in Word's own language.
+             and o["style"]["font"].get("latin_font") in ("+本文のフォント", "+Body"))
     step("read the style back", formatting._get_style_impl, style,
          check=lambda o: o["style"]["paragraph"]["line_spacing_pt"] == 18
          and o["style"]["font"]["size"] == 10.5)
@@ -1215,10 +1216,13 @@ def run_mac_gap_steps() -> None:
              check=lambda o: "warnings" not in o
              and o["read_back"][0].get("size_complex_script") == 16
              and o["read_back"][0].get("underline_color") == "#C00000")
+        # The side given too: a left-aligned paragraph (Normal in English Word;
+        # Japanese Word's is justified) would flip to the right and say so.
         step("right to left", formatting._set_paragraph_format_impl, 1, None,
-             {"direction": "right_to_left"}, undo="Paragraph format",
+             {"direction": "right_to_left", "alignment": "right"}, undo="Paragraph format",
              check=lambda o: "warnings" not in o
-             and o["paragraphs"][0].get("direction") == "right_to_left")
+             and o["paragraphs"][0].get("direction") == "right_to_left"
+             and o["paragraphs"][0].get("alignment") == "right")
         step("tab stops", formatting._set_paragraph_format_impl, 2, None,
              {"tab_stops": [{"position": 72, "alignment": "left", "leader": "none"},
                             {"position": 200, "alignment": "right", "leader": "dots"}]},

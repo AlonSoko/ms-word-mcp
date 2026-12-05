@@ -960,8 +960,10 @@ def format_text(start, end, match, font, horizontal_in_vertical=None):
             raise ValueError(f"'{match}' does not occur in paragraphs {start} to {end}. "
                              "Nothing was changed.")
     warnings, readback = [], []
+    named = P.font_names_in(spec)
     for s, e in spans:
         rng = doc.create_range(start=s, end_=e)
+        before = P.mac_read(rng.font_object, named) if named else None
         refused = P.mac_apply(rng.font_object, P.FONT_PROPS, spec)
         across = {}
         if horizontal_in_vertical is not None:
@@ -974,7 +976,7 @@ def format_text(start, end, match, font, horizontal_in_vertical=None):
             warnings += said
         got = P.mac_read(rng.font_object, P.FONT_PROPS)
         _bridged(doc, _range_path(s, e, "Font"), P.FONT_PROPS, spec, refused, got)
-        warnings += P.mismatches(spec, got, refused)
+        warnings += P.mismatches(spec, got, refused, before)
         readback.append({"text": _clean(rng.content.get())[:80],
                          **formatting.font_readback(got, spec), **across})
     _scroll(doc, *spans[0])
@@ -1550,6 +1552,8 @@ def set_style(style, create, base_style, next_style, font, paragraph, quick_styl
     font_spec = P.with_latin_extended(P.given(font, P.FONT_NAMES))
     para_spec = P.given(paragraph, P.PARAGRAPH_NAMES)
     name = s.name_local.get()
+    named = P.font_names_in(font_spec)
+    font_before = P.mac_read(s.font_object, named) if named else None
     font_refused = P.mac_apply(s.font_object, P.FONT_PROPS, font_spec) if font_spec else {}
     if font_spec:
         _bridged(doc, _style_path(name, "Font"), P.FONT_PROPS, font_spec, font_refused, {})
@@ -1593,7 +1597,7 @@ def set_style(style, create, base_style, next_style, font, paragraph, quick_styl
         read = key in described or key not in ("quick_style", "priority")
         if value is not None and key not in refused and read and described.get(key) != value:
             warnings.append(f"{key} reads back as {described.get(key)!r}, not {value!r}.")
-    warnings += P.mismatches(font_spec, described.get("font", {}), font_refused)
+    warnings += P.mismatches(font_spec, described.get("font", {}), font_refused, font_before)
     warnings += P.mismatches(para_spec, described.get("paragraph", {}), para_refused)
     warnings += P.direction_flips(para_spec, [style_side],
                                   [described.get("paragraph", {}).get("alignment")])

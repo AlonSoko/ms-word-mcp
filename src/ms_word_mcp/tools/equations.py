@@ -24,7 +24,7 @@ from .. import backend
 from ._common import READ_ONLY, WRITES, Input, Trimmed, annotations, call, follow, mac_impl, mac_with_active
 from ._word import clean_text, paragraph
 from .latex import LatexError, latex_to_unicodemath
-from .references import ChapterNumber, chapter_codes, chapter_warning, joined_number
+from .references import ChapterNumber, chapter_codes, chapter_warning, joined_number, no_marks
 
 WD_FIELD_SEQUENCE = 12  # WdFieldType wdFieldSequence (reference/equations.md)
 NUMBER_MARK = "#(1)"
@@ -350,10 +350,12 @@ def number_fields(codes: list[str]) -> list[int]:
 
 
 def number_read(results: list[str], separators: list[str]) -> str:
-    """The number as it reads: each field's result, the separator between."""
-    out = results[0].strip()
+    """The number as it reads: each field's result, the separator between,
+    without the direction marks Word puts before a chapter's number (no_marks):
+    "2.1", as word_insert_equation answers it, not "\u200e2.1"."""
+    out = no_marks(results[0]).strip()
     for sep, result in zip(separators, results[1:]):
-        out += (sep if 0 < len(sep) <= 3 else ".") + result.strip()
+        out += (sep if 0 < len(sep) <= 3 else ".") + no_marks(result).strip()
     return out
 
 
