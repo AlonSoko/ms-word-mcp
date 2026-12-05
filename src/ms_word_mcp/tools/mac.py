@@ -195,7 +195,7 @@ def _info(doc, index: int, detail: bool = False, spans=None) -> dict:
             c.start_of_content.get(), c.end_of_content.get(), spans)) for c in codes]
 
     expand_ruby(out, fields)
-    level = _name(p.outline_level.get())
+    level = _name(p.paragraph_format.outline_level.get())
     if level != "outline_level_body_text":
         out["outline_level"] = int(level.rsplit("level", 1)[1])
     if detail:
@@ -388,7 +388,7 @@ def _fast_outline(doc, count: int):
 
     def read_level(i):
         if i not in levels:
-            level = _name(doc.paragraphs[i].outline_level.get())
+            level = _name(doc.paragraphs[i].paragraph_format.outline_level.get())
             levels[i] = (None if level == "outline_level_body_text"
                          else int(level.rsplit("level", 1)[1]))
         return levels[i]
@@ -412,7 +412,7 @@ def get_outline(every_paragraph=False):
             return {"success": True, "paragraphs": count, "headings": headings}
     headings = []
     for i in range(1, count + 1):
-        level = _name(doc.paragraphs[i].outline_level.get())
+        level = _name(doc.paragraphs[i].paragraph_format.outline_level.get())
         if level != "outline_level_body_text":
             info = _info(doc, i)
             headings.append({"index": i, "level": info.get("outline_level"),

@@ -18,7 +18,7 @@ Option Explicit
 
 ' Raise it, and VERSION in backend/bridge.py, with any change to this module:
 ' a server that finds another version loaded in Word replaces it.
-Public Const BRIDGE_VERSION As String = "10"
+Public Const BRIDGE_VERSION As String = "11"
 Private Const REQUEST_FILE As String = "ms-word-mcp-bridge.request"
 Private Const ANSWER_FILE As String = "ms-word-mcp-bridge.answer"
 Private Const TEMPLATE_FILE As String = "ms-word-mcp-bridge.dotm"
@@ -214,7 +214,7 @@ Private Function ReadParagraphs(r As Variant) As String
         On Error GoTo 0
         changes = 0
         If revisions Then changes = rg.Revisions.Count
-        line = i & "|" & changes & "|" & p.OutlineLevel & "|" _
+        line = i & "|" & changes & "|" & p.Format.OutlineLevel & "|" _
             & Encode(styleName) & "|" & Encode(rg.Text)
         If detail Then
             Set f = rg.Font
