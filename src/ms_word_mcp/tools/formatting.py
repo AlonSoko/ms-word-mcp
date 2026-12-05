@@ -116,12 +116,14 @@ def _format_text_impl(start, end, match, font, horizontal_in_vertical=None):
     spec = P.with_latin_extended(P.given(font, P.FONT_NAMES))
     ranges = _target_ranges(doc, start, end, match)
     warnings, readback = [], []
+    named = P.font_names_in(spec)
     for rng in ranges:
+        before = P.com_read(rng.Font, named) if named else None
         refused = P.com_apply(rng.Font, P.FONT_PROPS, spec)
         if horizontal_in_vertical is not None:
             rng.HorizontalInVertical = HORIZONTAL_IN_VERTICAL[horizontal_in_vertical]
         got = P.com_read(rng.Font, P.FONT_PROPS)
-        warnings += P.mismatches(spec, got, refused)
+        warnings += P.mismatches(spec, got, refused, before)
         across, said = across_answer(horizontal_in_vertical, rng.HorizontalInVertical
                                      if horizontal_in_vertical is not None else None)
         warnings += said
@@ -620,6 +622,8 @@ def _set_style_impl(style, create, base_style, next_style, font, paragraph, quic
                 refused[key] = str(exc)
     font_spec = P.with_latin_extended(P.given(font, P.FONT_NAMES))
     para_spec = P.given(paragraph, P.PARAGRAPH_NAMES)
+    named = P.font_names_in(font_spec)
+    font_before = P.com_read(s.Font, named) if named else None
     font_refused = P.com_apply(s.Font, P.FONT_PROPS, font_spec) if font_spec else {}
     para_refused, style_side = {}, None
     pinned = _style_followers(doc, s) if "direction" in para_spec else None
@@ -646,7 +650,7 @@ def _set_style_impl(style, create, base_style, next_style, font, paragraph, quic
         if value is not None and key not in refused and key in described \
                 and described[key] != value:
             warnings.append(f"{key} reads back as {described[key]!r}, not {value!r}.")
-    warnings += P.mismatches(font_spec, described.get("font", {}), font_refused)
+    warnings += P.mismatches(font_spec, described.get("font", {}), font_refused, font_before)
     warnings += P.mismatches(para_spec, described.get("paragraph", {}), para_refused)
     warnings += P.direction_flips(para_spec, [style_side], [described.get("paragraph", {}).get("alignment")])
     if pinned is not None:

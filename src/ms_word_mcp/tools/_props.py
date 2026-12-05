@@ -164,6 +164,15 @@ PAIRED_UNITS = {"space_before": "space_before_lines", "space_after": "space_afte
                 "left_indent": "left_indent_chars", "right_indent": "right_indent_chars"}
 
 FONT_NAMES = tuple(p.name for p in FONT_PROPS)
+#: The properties that name a font. Word answers a font by its name in Word's
+#: own language: English Word reads 'BIZ UDPゴシック' back as 'BIZ UDPGothic'.
+FONT_NAME_PROPS = tuple(p for p in FONT_PROPS if p.kind == "font")
+
+
+def font_names_in(spec: dict) -> tuple:
+    """The font-name properties a spec sets: what to read before applying it, for
+    mismatches(before=)."""
+    return tuple(p for p in FONT_NAME_PROPS if p.name in spec)
 PARAGRAPH_NAMES = tuple(p.name for p in PARAGRAPH_PROPS) + ("line_spacing_rule",
                                                             "line_spacing", "tab_stops",
                                                             "borders", "shading")
@@ -661,9 +670,16 @@ def expected_lines(rule, value) -> float | None:
 
 # -- comparing what was asked with what reads back ---------------------------------
 
-def mismatches(spec: dict, got: dict, refused: dict) -> list[str]:
-    """A sentence for each asked property that reads back otherwise."""
+def mismatches(spec: dict, got: dict, refused: dict, before: dict | None = None) -> list[str]:
+    """A sentence for each asked property that reads back otherwise.
+
+    before: the font names as they read before the change. A font that reads back
+    under another name than the one asked, and not as it was, was put in: Word
+    names it in its own language ('BIZ UDPGothic' for 'BIZ UDPゴシック' in
+    English Word). One that reads as it was was not: Word leaves an East Asian
+    font without East Asian glyphs out without a word, and that is still said."""
     out = []
+    names = {p.name for p in FONT_NAME_PROPS}
     for name, wanted in spec.items():
         if name in ("line_spacing_rule", "line_spacing", "tab_stops", "borders", "shading") \
                 or name not in got:
@@ -676,6 +692,9 @@ def mismatches(spec: dict, got: dict, refused: dict) -> list[str]:
             same = have is not None and abs(float(have) - float(wanted)) < 0.05
         else:
             same = have == wanted
+            if not same and before and name in names and name in before \
+                    and have and have != before[name]:
+                same = True  # put in, under Word's own name for it
         if not same:
             why = f" Word refused it ({refused[name]})." if name in refused else ""
             if name == "east_asian_font" and name in refused:
