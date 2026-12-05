@@ -1,0 +1,131 @@
+name: Claude Code Review
+
+# Once per pull request, when it is opened or made ready, not on every push:
+# a review per push filled the owner's notifications. For another review
+# after changes, comment "@claude review this pull request" (claude.yml).
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+    # Optional: Only run on specific file changes
+    # paths:
+    #   - "src/**/*.ts"
+    #   - "src/**/*.tsx"
+    #   - "src/**/*.js"
+    #   - "src/**/*.jsx"
+  # A pull request from a fork gets neither the secrets nor an OIDC token on
+  # pull_request, so the review of one runs here instead, as this repository,
+  # in the claude-review-fork job below.
+  pull_request_target:
+    types: [opened, ready_for_review, reopened]
+
+jobs:
+  claude-review:
+    # Branches of this repository. A fork's pull request is reviewed by
+    # claude-review-fork; here it could only fail ("Could not fetch an OIDC
+    # token").
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Write, not read. Claude's whole output is a comment on the pull
+      # request, and with read-only tokens the run does the work and is then
+      # denied at the last step: a six minute review of ykuwai/ppt-mcp#210 ended in fourteen
+      # permission denials and posted nothing, which from outside is
+      # indistinguishable from a clean review.
+      pull-requests: write
+      issues: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude Code Review
+        id: claude-review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
+          # or https://code.claude.com/docs/en/cli-reference for available options
+
+      # The review runs in a subagent that hands back its findings as the
+      # session's final text and posts nothing itself, with or without
+      # --comment, so this step posts that text.
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.claude-review.outputs.execution_file }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          jq -r '[.[] | select(.type == "result")][-1].result // empty' "$EXECUTION_FILE" > review.md
+          if [ ! -s review.md ]; then
+            echo "::error::The review ended without any text to post."
+            exit 1
+          fi
+          { echo "## Code review"; echo; cat review.md; } > body.md
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file body.md
+
+  claude-review-fork:
+    # A pull request from a fork, by someone who has had one merged here
+    # before; a first-time contributor's waits for a maintainer to mention
+    # @claude. This runs with the repository's secrets, so it follows the
+    # action's guidance for pull_request_target (docs/security.md there):
+    # the workspace is the base branch, the action itself pins the pull
+    # request's head, nothing from the fork is run, and Claude may only read
+    # the pull request and comment on it.
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      contains(fromJSON('["CONTRIBUTOR", "COLLABORATOR", "MEMBER", "OWNER"]'),
+               github.event.pull_request.author_association)
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude Code Review
+        id: claude-review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The author has no write access, which the action requires unless
+          # it is told otherwise; the job's condition above is the gate. With
+          # this the action needs the workflow's own short-lived token.
+          allowed_non_write_users: '*'
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          # What the review needs, and no more: the pull request through gh, and
+          # the base branch's files, read only. It posts nothing; the step
+          # below does, with the workflow's own token.
+          claude_args: >-
+            --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
+
+      # The review runs in a subagent that hands back its findings as the
+      # session's final text and posts nothing itself, with or without
+      # --comment, so this step posts that text.
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.claude-review.outputs.execution_file }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          jq -r '[.[] | select(.type == "result")][-1].result // empty' "$EXECUTION_FILE" > review.md
+          if [ ! -s review.md ]; then
+            echo "::error::The review ended without any text to post."
+            exit 1
+          fi
+          { echo "## Code review"; echo; cat review.md; } > body.md
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file body.md
