@@ -400,7 +400,7 @@ def test_app_info_says_whether_the_bridge_works():
     vba.call(_WinApp(), "Echo")
     assert documents.vba_bridge_state(SimpleNamespace(vba=vba)) == "on"
     # which template it is, without reading the file's date (asked for by a session retesting #46)
-    assert documents.vba_bridge_version(SimpleNamespace(vba=vba)) == bridge.VERSION == "10"
+    assert documents.vba_bridge_version(SimpleNamespace(vba=vba)) == bridge.VERSION == "11"
 
 
 # -- find and replace -----------------------------------------------------------------

@@ -212,7 +212,8 @@ def test_on_the_mac_a_ruby_word_marked_deleted_gives_way_to_the_next(monkeypatch
     doc = SimpleNamespace(
         paragraphs={1: SimpleNamespace(
             text_object=rng, style=SimpleNamespace(name_local=value("Normal")),
-            outline_level=value(SimpleNamespace(name="outline_level_body_text")))},
+            paragraph_format=SimpleNamespace(
+                outline_level=value(SimpleNamespace(name="outline_level_body_text"))))},
         create_range=lambda start, end_: SimpleNamespace(
             content=value({(0, 53): "\x15", (53, 112): " and \x15\r"}[(start, end_)])))
     monkeypatch.setattr(mac, "_k", lambda: SimpleNamespace(field="field"))
