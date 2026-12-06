@@ -356,9 +356,11 @@ def test_the_secret_free_sign_in_takes_the_token_from_the_fragment(monkeypatch, 
             seen["page"] = page
             frag = urllib.parse.urlencode({"access_token": "tok", "expires_in": "3600", "state": q["state"]})
             seen["done"] = urllib.request.urlopen(f"http://127.0.0.1:8659/mendeley/fragment?{frag}").read().decode()
-        threading.Thread(target=go).start()
+        seen["thread"] = threading.Thread(target=go)
+        seen["thread"].start()
 
     tok = W.sign_in(open_browser=browser)  # no secret: the implicit flow
+    seen["thread"].join(5)  # sign_in can return before the page's answer has been read
     assert seen["response_type"] == "token" and seen["client_id"] == "12345"
     assert "location.hash" in seen["page"] and "Signed in" in seen["done"]
     assert tok["access_token"] == "tok" and tok["flow"] == "implicit" and "refresh_token" not in tok
