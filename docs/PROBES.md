@@ -626,3 +626,13 @@ windows here were 0, Word for Windows' 2.
 
 So a call works with deletions inline: `Worker.deletions_inline` switches a
 window in balloons to 2 for the call and back after it, on both platforms.
+
+## Checking that Word runs (macOS, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `pgrep -x "Microsoft Word"` from Python | About 19 ms a call |
+| Calls in one `word_set_style` | 20 (one before each Apple Event batch and bridge request): 0.38 s of 0.63 s |
+| `os.kill(pid, 0)` on Word's process | Microseconds; ProcessLookupError once Word has quit |
+| Word quit by hand between two calls | The next call answers "Word is not running" and does not start it, as before |
+| Word started again by hand | A new process: the server connects to it |
