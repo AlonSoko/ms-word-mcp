@@ -18,6 +18,8 @@ was measured on both platforms (docs/PROBES.md) decides how these are written:
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import difflib
 import os
 from typing import Literal
@@ -1204,9 +1206,40 @@ def leading_anchors(doc, start: int, end: int, hidden: int) -> int:
 # -- macOS ---------------------------------------------------------------------------
 
 def _mac_names(doc) -> list[str]:
+    """The body's shapes' names, in the collection's order: in one Apple Event
+    (`name of every shape`; 0.014 s for 12 shapes, one by one 0.11 s, Word
+    16.114), or one by one when that does not answer a name for each."""
     from appscript import k
 
-    return [doc.shapes[i].name.get() for i in range(1, int(doc.count(each=k.shape)) + 1)]
+    count = int(doc.count(each=k.shape))
+    if not count:
+        return []
+    try:
+        names = doc.shapes.name.get()
+    except Exception:  # noqa: BLE001 - asked one by one below
+        names = None
+    if isinstance(names, list) and len(names) == count and all(isinstance(n, str) for n in names):
+        return names
+    return [doc.shapes[i].name.get() for i in range(1, count + 1)]
+
+
+#: The header and footer shapes, once read, while a call cannot change them.
+_HF_KNOWN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("hf_known", default=None)
+
+
+@contextlib.contextmanager
+def _headers_unchanged(spec: dict):
+    """Around a shape made in the body: the headers' and footers' shapes are
+    read once (about 15 Apple Events and more for each shape there) instead
+    of each time a name is checked or a shape looked for, 4 times a shape."""
+    if "header_footer" in spec:
+        yield
+        return
+    token = _HF_KNOWN.set({})
+    try:
+        yield
+    finally:
+        _HF_KNOWN.reset(token)
 
 
 def _mac_in_reading_order(doc) -> list[str]:
@@ -1226,6 +1259,16 @@ def _mac_hf_shapes(doc) -> list[tuple]:
     list it first. Each header and footer counts its places from 0 (measured on
     16.114), so the place alone cannot tell them apart; its text can.
     """
+    known = _HF_KNOWN.get()
+    if known is not None and "shapes" in known:
+        return list(known["shapes"])
+    found = _mac_read_hf_shapes(doc)
+    if known is not None:
+        known["shapes"] = found
+    return list(found)
+
+
+def _mac_read_hf_shapes(doc) -> list[tuple]:
     from appscript import k
 
     from . import mac as m
@@ -1675,13 +1718,14 @@ def _mac_insert_shape(kind, index, width, height, spec):
     from . import mac as m
 
     doc = backend.word.document()
-    _mac_check_name(doc, spec.get("name"))
-    anchor = _mac_anchor(doc, index, spec)
-    name = _mac_made(doc, _mac_all_names(doc), lambda: doc.make(
-        new=k.shape, at=doc, with_properties={
-            k.auto_shape_type: _mac_kind(kind), k.left_position: 0, k.top: 0, k.width: width,
-            k.height: height, k.anchor: anchor}))
-    return _mac_finish_new(doc, name, _new_spec(spec, "square"), kind)
+    with _headers_unchanged(spec):
+        _mac_check_name(doc, spec.get("name"))
+        anchor = _mac_anchor(doc, index, spec)
+        name = _mac_made(doc, _mac_all_names(doc), lambda: doc.make(
+            new=k.shape, at=doc, with_properties={
+                k.auto_shape_type: _mac_kind(kind), k.left_position: 0, k.top: 0, k.width: width,
+                k.height: height, k.anchor: anchor}))
+        return _mac_finish_new(doc, name, _new_spec(spec, "square"), kind)
 
 
 @mac_impl(_insert_text_box_impl)
@@ -1691,13 +1735,14 @@ def _mac_insert_text_box(index, width, height, spec):
     from . import mac as m
 
     doc = backend.word.document()
-    _mac_check_name(doc, spec.get("name"))
-    anchor = _mac_anchor(doc, index, spec)
-    name = _mac_made(doc, _mac_all_names(doc), lambda: doc.make(
-        new=k.text_box, at=doc, with_properties={
-            k.left_position: 0, k.top: 0, k.width: width, k.height: height,
-            k.anchor: anchor}))
-    return _mac_finish_new(doc, name, _new_spec(spec, "square"), "text_box")
+    with _headers_unchanged(spec):
+        _mac_check_name(doc, spec.get("name"))
+        anchor = _mac_anchor(doc, index, spec)
+        name = _mac_made(doc, _mac_all_names(doc), lambda: doc.make(
+            new=k.text_box, at=doc, with_properties={
+                k.left_position: 0, k.top: 0, k.width: width, k.height: height,
+                k.anchor: anchor}))
+        return _mac_finish_new(doc, name, _new_spec(spec, "square"), "text_box")
 
 
 @mac_impl(_insert_line_impl)
@@ -1707,14 +1752,15 @@ def _mac_insert_line(index, begin_x, begin_y, end_x, end_y, spec):
     from . import mac as m
 
     doc = backend.word.document()
-    _mac_check_name(doc, spec.get("name"))
-    anchor = _mac_anchor(doc, index, spec)
-    name = _mac_made(doc, _mac_all_names(doc), lambda: doc.make(
-        new=k.line_shape, at=doc, with_properties={
-            k.begin_line_X: begin_x, k.begin_line_Y: begin_y, k.end_line_X: end_x,
-            k.end_line_Y: end_y, k.anchor: anchor}))
-    full = {**_new_spec(spec, "front"), **line_endpoints(begin_x, begin_y, end_x, end_y)}
-    return _mac_finish_new(doc, name, full, "line")
+    with _headers_unchanged(spec):
+        _mac_check_name(doc, spec.get("name"))
+        anchor = _mac_anchor(doc, index, spec)
+        name = _mac_made(doc, _mac_all_names(doc), lambda: doc.make(
+            new=k.line_shape, at=doc, with_properties={
+                k.begin_line_X: begin_x, k.begin_line_Y: begin_y, k.end_line_X: end_x,
+                k.end_line_Y: end_y, k.anchor: anchor}))
+        full = {**_new_spec(spec, "front"), **line_endpoints(begin_x, begin_y, end_x, end_y)}
+        return _mac_finish_new(doc, name, full, "line")
 
 
 def mac_float_picture(doc, number: int, spec: dict) -> dict:

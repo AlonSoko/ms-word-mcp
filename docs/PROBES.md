@@ -626,3 +626,16 @@ windows here were 0, Word for Windows' 2.
 
 So a call works with deletions inline: `Worker.deletions_inline` switches a
 window in balloons to 2 for the call and back after it, on both platforms.
+
+## Finding shapes (Word for Mac 16.114, 2026-12-11)
+
+Nine labelled shapes and eight arrows anchored at paragraph 116 of a 700-paragraph
+document, as an agent drew a diagram:
+
+| What | Before | After |
+|---|---|---|
+| `name of every shape` | Asked one shape at a time (12 shapes: 0.11 s) | One event (0.014 s), in the same order |
+| `start of content of anchor of every shape` | | `missing value` for each: asked one at a time still |
+| The headers' and footers' shapes, while a shape is made in the body | Read 4 times a shape (checking the name, before and after making it, its number) | Read once |
+| A shape with text | 1.6 to 2.2 s, 170 to 242 events, about 9 more with each shape there | 1.2 s, 123 to 135 |
+| An arrow | 2.0 to 2.5 s, 213 to 276 events | 1.0 s, 98 to 105 |
