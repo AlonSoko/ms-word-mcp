@@ -64,3 +64,12 @@ def test_format_cells_needs_something_to_do():
 
 def test_new_lines_in_a_cell_become_line_breaks():
     assert tables._text("a\nb\r\nc") == "a\vb\vc"
+
+
+def test_a_color_differing_across_a_range_has_no_rgb():
+    from ms_word_mcp.tools import _props as P
+
+    assert P.hex_of(P.WD_UNDEFINED) is None          # wdUndefined, not #7F9698
+    assert P.hex_of(P.WD_COLOR_AUTOMATIC) is None
+    assert P.hex_of(-738148353) is None              # a theme colour (0xD400BFFF)
+    assert P.hex_of(0x00D06F1F) == "#1F6FD0"

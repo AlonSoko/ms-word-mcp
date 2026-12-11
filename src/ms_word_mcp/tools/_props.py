@@ -79,6 +79,10 @@ BORDER_WIDTHS_MAC = {0.25: "line_width25_point", 0.5: "line_width50_point",
                      3.0: "line_width300_point", 4.5: "line_width450_point",
                      6.0: "line_width600_point"}
 WD_COLOR_AUTOMATIC = -16777216
+#: What Word answers for a colour that differs across a range (wdUndefined).
+#: As RGB it would be #7F9698, which Word cannot set: set, it reads automatic
+#: (measured on Word for Mac 16.114, 2026-12-11).
+WD_UNDEFINED = 9999999
 
 FONT_PROPS = (
     Prop("latin_font", "NameAscii", "ascii_name", "font"),
@@ -372,7 +376,7 @@ def bgr(hex_color: str) -> int:
 
 def hex_of(value) -> str | None:
     """#RRGGBB for a WdColor, or None for automatic (-16777216) and mixed."""
-    if not isinstance(value, int) or value < 0 or value > 0xFFFFFF:
+    if not isinstance(value, int) or value < 0 or value > 0xFFFFFF or value == WD_UNDEFINED:
         return None
     return f"#{value & 0xFF:02X}{(value >> 8) & 0xFF:02X}{(value >> 16) & 0xFF:02X}"
 
@@ -912,7 +916,40 @@ def mac_read(obj, props, known: dict | None = None) -> dict:
             out[prop.name] = _mac_read(prop, raw)
         except Exception:  # noqa: BLE001
             continue
+    if out.get("color") is not None and not _mac_color_is_rgb(obj, known):
+        out["color"] = None
     return out
+
+
+def _mac_color_is_rgb(font, known: dict | None) -> bool:
+    """Whether a font's `color` is its own RGB, as Windows gives one.
+
+    Measured on Word 16.114 (2026-12-11), a font's `color` answers something
+    for every text; `color index` and `color theme index` tell what it is:
+
+    - a theme colour (`color theme index` not `no theme color`): Word keeps
+      the theme's slot and tint (VBA's Color 0xD400BFFF for Heading 1), and
+      `color` its bytes as RGB, #FFBF00 for blue headings;
+    - automatic (`color index` `no highlight`): `color` black, like real black
+      (`color index` `black`);
+    - differing across the range (`color index` missing): `color` #7F9698,
+      VBA's wdUndefined.
+
+    None of them is the text's colour, so they read as None, as on Windows
+    (hex_of). A colour of the user's own has the nearest index (`blue` for
+    #1F6FD0).
+    """
+    known = known or {}
+
+    def get(name):
+        return known[name] if name in known else getattr(font, name).get()
+
+    try:
+        theme, index = get("color_theme_index"), get("color_index")
+    except Exception:  # noqa: BLE001 - nothing to tell it by: as read
+        return True
+    return _kname(theme) == "no_theme_color" and _kname(index) not in ("no_highlight",
+                                                                          "missing_value")
 
 
 def mac_apply_line_spacing(fmt, rule, value) -> None:

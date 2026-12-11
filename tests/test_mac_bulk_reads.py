@@ -75,3 +75,25 @@ def test_line_spacing_comes_from_the_known_values():
     asked.clear()
     assert P.mac_read_line_spacing(obj, known) == P.mac_read_line_spacing(obj)
     assert len(asked) == 2   # the second read only
+
+
+COLOR = [p for p in P.FONT_PROPS if p.name == "color"]
+
+
+def _font_colored(rgb16, index, theme="no_theme_color"):
+    return _object({"color": rgb16, "color_index": SimpleNamespace(name=index),
+                    "color_theme_index": SimpleNamespace(name=theme)})
+
+
+@pytest.mark.parametrize("rgb16, index, theme, want", [
+    ([49344, 0, 0], "dark_red", "no_theme_color", "#C00000"),          # the user's own
+    ([7967, 28527, 53456], "blue", "no_theme_color", "#1F6FD0"),       # the nearest index
+    ([0, 0, 0], "black", "no_theme_color", "#000000"),                 # black set
+    ([0, 0, 0], "no_highlight", "no_theme_color", None),               # automatic
+    ([65535, 49087, 0], "blue", "first_accent_theme_color", None),     # Heading 1's theme blue
+    ([32639, 38550, 39064], "missing_value", "no_theme_color", None),  # differs across the range
+])
+def test_a_mac_color_is_its_rgb_only_when_it_is_one(rgb16, index, theme, want):
+    obj, _ = _font_colored(rgb16, index, theme)
+    assert P.mac_read(obj, COLOR).get("color") == want
+    assert P.mac_read(obj, COLOR, P.mac_properties(obj)).get("color") == want

@@ -205,12 +205,18 @@ def _info(doc, index: int, detail: bool = False, spans=None) -> dict:
         rule = _from_k(LINE_K, fmt.line_spacing_rule.get())
         spacing = fmt.line_spacing.get()
         out["alignment"] = _from_k(ALIGN_K, fmt.alignment.get())
+        # One event for the font (P.mac_properties) rather than one a property.
+        known = P.mac_properties(font)
+
+        def font_get(name):
+            return known[name] if name in known else getattr(font, name).get()
+
         flags = P.mac_read(font, [p for p in P.FONT_PROPS
-                                  if p.name in ("bold", "italic", "color")])
-        out["fonts"] = {"latin": _font_name(font.ascii_name.get()),
-                        "east_asian": _font_name(font.east_asian_name.get()),
-                        "complex_script": _font_name(font.complex_script_name.get()),
-                        "size": font.font_size.get(), **flags}
+                                  if p.name in ("bold", "italic", "color")], known)
+        out["fonts"] = {"latin": _font_name(font_get("ascii_name")),
+                        "east_asian": _font_name(font_get("east_asian_name")),
+                        "complex_script": _font_name(font_get("complex_script_name")),
+                        "size": font_get("font_size"), **flags}
         out["line_spacing_rule"] = rule
         lines = spacing_in_lines(LINE_CODES.get(rule), spacing)
         if lines is not None:
