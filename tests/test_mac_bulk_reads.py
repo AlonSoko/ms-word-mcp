@@ -1,7 +1,11 @@
 """Properties read in one Apple Event (`properties`) and used without asking again."""
 from types import SimpleNamespace
 
+import pytest
+
 from ms_word_mcp.tools import _props as P
+
+appscript = pytest.importorskip("appscript")  # _mac_read compares with its keywords
 
 
 class _Prop:
