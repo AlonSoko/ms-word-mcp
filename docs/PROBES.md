@@ -636,3 +636,12 @@ window in balloons to 2 for the call and back after it, on both platforms.
 | `word_get_style`, the 122 paragraph and character styles | The same answers; 0.43 s a style instead of 0.87 s |
 | `word_set_style` on Normal (font) | 1.13 s and 104 events before; 0.7 s and 44 after |
 | `count` of `Word styles` | -1708; `name local of every Word style` answers the names |
+
+## Reading formatting back in one event (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `properties` of a range's `font object`: 150 ranges (whole paragraphs, parts, single characters, mixed bold, colour, size and fonts) | 3,600 values, each the same as asked one by one (mixed ones `missing value` both ways); 1.6 s against 29.7 s |
+| `properties` of a paragraph's `paragraph format`: 60 paragraphs of six styles with alignment, indents, spacing, line spacing and direction set | 1,740 values, each the same; 0.8 s against 14.4 s |
+| `word_set_paragraph_format`, 1, 20 and 50 paragraphs | 0.49, 6.54, 15.63 s before; 0.27, 1.84, 3.98 s after; the same answers |
+| `word_format_text`, 1 and 20 matches, 3 whole paragraphs | 0.39, 5.41, 0.57 s before; 0.21, 1.15, 0.27 s after; the same answers |
