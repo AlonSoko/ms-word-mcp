@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import subprocess
 
 from .documents import OpenDocument, pick_document
@@ -81,6 +82,7 @@ class MacWord(Worker):
         from .bridge import Bridge
 
         self.vba = Bridge("mac")
+        self._pids: tuple[int, ...] = ()
 
     def thread_teardown(self) -> None:
         self.vba.remove()
@@ -90,10 +92,38 @@ class MacWord(Worker):
 
     def _word_running(self) -> bool:
         try:
-            return subprocess.run(["pgrep", "-x", "Microsoft Word"], capture_output=True,
-                                  timeout=5).returncode == 0
+            found = subprocess.run(["pgrep", "-x", "Microsoft Word"], capture_output=True,
+                                   text=True, timeout=5)
         except (OSError, subprocess.SubprocessError):
+            self._pids = ()
             return False
+        self._pids = tuple(int(p) for p in found.stdout.split() if p.isdigit())
+        return found.returncode == 0
+
+    def _still_running(self) -> bool:
+        """Whether the Word this server connected to is still running.
+
+        Asks the kernel whether its process is there (kill with signal 0
+        sends nothing), which takes microseconds; pgrep, a new process each
+        time, took about 19 ms, and a tool's bridge requests each asked it
+        again: 20 times, 0.38 s of a 0.63 s word_set_style (measured
+        2026-12-11). A Word quit since, or quit and started again, has
+        another process or none, so the server connects again, as it does
+        when pgrep finds none.
+        """
+        if not self._pids:
+            # Not known yet (Word launched by this server a moment ago):
+            # pgrep, as before.
+            return self._word_running()
+        for pid in self._pids:
+            try:
+                os.kill(pid, 0)
+                return True
+            except PermissionError:
+                return True
+            except OSError:
+                continue
+        return False
 
     def connect(self, allow_launch: bool = False):
         import appscript
@@ -110,13 +140,14 @@ class MacWord(Worker):
         if not running:
             app.launch()
             self.launched_by_us = True
+            self._word_running()  # its process, for _still_running
         else:
             self.launched_by_us = False
         self.app = app
         return app
 
     def get_app(self, allow_launch: bool = False):
-        if self.app is not None and self._word_running():
+        if self.app is not None and self._still_running():
             return self.app
         self.app = None
         return self.connect(allow_launch)
