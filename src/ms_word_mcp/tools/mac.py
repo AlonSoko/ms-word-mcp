@@ -650,8 +650,8 @@ def delete_paragraphs(start, end):
     return out
 
 
-def _matches(doc, find, match_case, whole_word):
-    return _matches_until(doc, find, match_case, whole_word, None)[0]
+def _matches(doc, find, match_case, whole_word, within=None):
+    return _matches_until(doc, find, match_case, whole_word, None, within)[0]
 
 
 def _live(doc, found, deadline):
@@ -671,8 +671,14 @@ def _live(doc, found, deadline):
     return live, True
 
 
-def _matches_until(doc, find, match_case, whole_word, deadline):
+def _matches_until(doc, find, match_case, whole_word, deadline, within=None):
     """(start, end) of each match in Word positions, and whether all were checked.
+
+    `within` (start, end) searches that range only: its text, and its own
+    hidden characters. Searched in the whole document and filtered after,
+    the matches elsewhere were each read back when the document had a table
+    anywhere: word_format_text with a match in one paragraph of a 200-paragraph
+    document took 3.1 s (measured 2026-12-11).
 
     Found in the document's text in Python, then checked with Word: an
     equation holds characters the text does not show, so after one the
@@ -680,32 +686,50 @@ def _matches_until(doc, find, match_case, whole_word, deadline):
     text, 49 in Word, with one equation; a replacement went into a heading).
     Each match is read back at its place and looked for a little further on
     when it is not there; one that cannot be found is left out.
+
+    A cell's end is two characters in the text ("\\r\\x07") and one in Word
+    (measured 2026-12-11: each match after a table sat one place further on
+    per cell mark before it; counting them off puts every one on its text).
+    They used to be left to the reading back, which only looks further on, so
+    after a table nothing was found: word_format_text answered that the text
+    "does not occur" in a paragraph that held it.
     """
     import re
 
-    content = doc.text_object.content.get() or ""
+    if within is None:
+        base = 0
+        content = doc.text_object.content.get() or ""
+        size = doc.text_object.end_of_content.get()
+    else:
+        base, size = within[0], within[1] - within[0]
+        content = doc.create_range(start=within[0], end_=within[1]).content.get() or ""
     # Word's characters the text does not show, in all: no match is further
-    # off than this.
-    hidden = max(0, doc.text_object.end_of_content.get() - _u16(content, len(content)))
+    # off than this. Text longer than Word for any other reason than cell
+    # marks (`extra`) is not expected, and is read back both ways if it comes.
+    in_word = _u16(content, len(content)) - content.count("\x07")
+    hidden = max(0, size - in_word)
+    extra = max(0, in_word - size)
     pattern = re.escape(find)
     if whole_word:
         pattern = rf"(?<!\w){pattern}(?!\w)"
     flags = 0 if match_case else re.IGNORECASE
-    # With nothing hidden and no cell marks (two characters in the text, one
-    # in Word) the text's positions are Word's: reading each back costs 33 ms
-    # on a 1,000-paragraph document (measured) and could only agree.
-    exact = hidden == 0 and "\x07" not in content
+    # With nothing hidden, the text's positions less its cell marks are
+    # Word's: reading each back costs 33 ms on a 1,000-paragraph document
+    # (measured) and could only agree.
+    exact = hidden == 0 and extra == 0
     found, drift = [], 0
     units, counted = 0, 0  # counted as it goes: from the top each time, it adds up
     for m in re.finditer(pattern, content, flags):
-        units += _u16(content[counted:m.start()], m.start() - counted)
+        between = content[counted:m.start()]
+        units += _u16(between, m.start() - counted) - between.count("\x07")
         counted = m.start()
-        start = units + drift
+        start = base + units + drift
         length = _u16(m.group(0), len(m.group(0)))
         if exact:
             found.append((start, start + length))
         else:
-            for shift in range(0, hidden - drift + 1):
+            shifts = sorted(range(-extra, hidden - drift + 1), key=abs)
+            for shift in shifts:
                 at = start + shift
                 try:
                     text = doc.create_range(start=at, end_=at + length).content.get() or ""
@@ -955,7 +979,7 @@ def format_text(start, end, match, font, horizontal_in_vertical=None):
     if match is None:
         spans = [(span_start, span_end)]
     else:
-        spans = [(s, e) for s, e in _matches(doc, match, True, False)
+        spans = [(s, e) for s, e in _matches(doc, match, True, False, (span_start, span_end))
                  if s >= span_start and e <= span_end]
         if not spans:
             raise ValueError(f"'{match}' does not occur in paragraphs {start} to {end}. "

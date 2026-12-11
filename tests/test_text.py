@@ -243,6 +243,63 @@ def test_a_mac_search_counts_positions_past_an_emoji():
     assert (found, finished) == ([(2, 5), (9, 12)], True)
 
 
+class _MacWordText:
+    """Word's characters, some of which (None) the text does not show, as in
+    an equation, and some it shows as two, as a cell's end ("\\r\\x07");
+    counts the ranges read."""
+
+    def __init__(self, chars):
+        self.chars = chars
+        self.reads = []
+        shown = "".join(c for c in chars if c is not None)
+        value = lambda v: SimpleNamespace(get=lambda: v)  # noqa: E731
+        self.text_object = SimpleNamespace(content=value(shown),
+                                           end_of_content=value(len(chars)))
+
+    def create_range(self, start, end_):
+        self.reads.append((start, end_))
+        text = "".join(c for c in self.chars[start:end_] if c is not None)
+        return SimpleNamespace(content=SimpleNamespace(get=lambda: text))
+
+
+def test_a_mac_search_within_a_span_reads_only_that_span():
+    # A cell mark elsewhere would make every match be read back; the span has none.
+    chars = list("cat\x07 cat\r") + list("one cat\r") + list("cat cat\r")
+    doc = _MacWordText(chars)
+    span = (9, 17)                        # "one cat\r"
+    found = mac._matches(doc, "cat", True, False, span)
+    assert found == [(13, 16)]
+    assert doc.reads == [span]            # its text, and nothing read back
+
+
+def test_a_mac_search_within_a_span_finds_a_match_after_a_hidden_character():
+    chars = list("cat\r") + list("x") + [None] + list(" cat\r")
+    doc = _MacWordText(chars)
+    found = mac._matches(doc, "cat", True, False, (4, len(chars)))
+    assert found == [(7, 10)]             # past the hidden character, in Word's positions
+    assert "".join(chars[7:10]) == "cat"
+
+
+def test_a_mac_search_after_a_table_counts_its_cell_marks_off():
+    cell = "\r\x07"                       # one place in Word, two characters in the text
+    chars = list("R1") + [cell] + list("cat") + [cell, cell] + list("R2 cat") + [cell] \
+        + list(" a cat\r")
+    doc = _MacWordText(chars)
+    found = mac._matches(doc, "cat", True, False)
+    assert [("".join(chars[s:e])) for s, e in found] == ["cat"] * 3
+    assert found == [(3, 6), (11, 14), (18, 21)]
+    assert doc.reads == []                # placed without reading back
+
+
+def test_a_mac_search_reads_back_both_ways_when_the_text_is_longer_than_word():
+    # A Word character shown as two that is not a cell mark: not expected, so
+    # each match is read back, and found before the place the text gives.
+    chars = list("a") + ["xy"] + list(" cat\r")
+    doc = _MacWordText(chars)
+    found = mac._matches(doc, "cat", True, False)
+    assert found == [(3, 6)] and "".join(chars[3:6]) == "cat"
+
+
 def test_only_the_first_matches_are_given_paragraph_numbers(make_doc):
     make_doc(*["cat"] * 101)
     out = answer(text._find_replace_impl, "cat", None, False, False, False)
