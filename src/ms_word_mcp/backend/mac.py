@@ -81,6 +81,10 @@ class MacWord(Worker):
         from .bridge import Bridge
 
         self.vba = Bridge("mac")
+        # Files opened with read_only, by full_name_key: opened the way Finder
+        # opens them, which has no read-only switch, so the server keeps them
+        # from being saved over itself (tools.mac.open_document).
+        self.kept_read_only: set[str] = set()
 
     def thread_teardown(self) -> None:
         self.vba.remove()

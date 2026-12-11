@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import subprocess
 import uuid
 import time
 
@@ -234,8 +235,25 @@ def _full(doc) -> str:
 
 
 def _summary(doc) -> dict:
-    return {"name": doc.name.get(), "full_name": _full(doc),
-            "saved": bool(doc.saved.get()), "read_only": bool(doc.read_only.get())}
+    full = _full(doc)
+    return {"name": doc.name.get(), "full_name": full,
+            "saved": bool(doc.saved.get()),
+            "read_only": bool(doc.read_only.get()) or _kept_read_only(full)}
+
+
+def _kept_read_only(full_name) -> bool:
+    """Whether word_open_document opened this file with read_only (see open_document)."""
+    from ..backend.documents import full_name_key
+
+    return full_name_key(full_name) in backend.word.kept_read_only
+
+
+def _refuse_saving_over(doc, what: str) -> None:
+    if _kept_read_only(_full(doc)):
+        raise ValueError(
+            f"'{doc.name.get()}' was opened with read_only, so {what} would write over the "
+            "file. Nothing was saved. Save a copy with word_save_document_as and another "
+            "path, or open the file again without read_only to change it.")
 
 
 @mac_impl(documents._get_app_info_impl)
@@ -325,6 +343,7 @@ def save_document():
     if not doc.path.get():
         raise ValueError("This document has never been saved, so it has no file to save "
                          "to. Use word_save_document_as with a full path.")
+    _refuse_saving_over(doc, "saving it")
     doc.save()
     return {"success": True, **_summary(doc)}
 
@@ -337,7 +356,10 @@ def close_document(save):
     if save is None and not doc.saved.get():
         raise ValueError(f"'{name}' has unsaved changes. Pass save=true to save them or "
                          "save=false to discard them.")
+    if save:
+        _refuse_saving_over(doc, "closing it with save=true")
     doc.close(saving=_k().yes if save else _k().no)
+    _forget_read_only(full_name)
     if word.target_full_name == full_name:
         word.target_full_name = None
     return {"success": True, "closed": full_name}
@@ -1100,6 +1122,53 @@ SAVE_K = {".docx": "format_document", ".docm": "format_documentME",
           ".htm": "format_HTML", ".html": "format_HTML"}
 
 
+#: How long word_open_document waits for a file it handed to Word to be open.
+OPEN_WAIT = 60.0
+
+
+def _forget_read_only(full_name) -> None:
+    from ..backend.documents import full_name_key
+
+    backend.word.kept_read_only.discard(full_name_key(full_name))
+
+
+def _open_as_finder_does(word, path, before):
+    """Open `path` in Word the way Finder does, and answer the document once
+    Word has it open.
+
+    Word for Mac is sandboxed: a file it is told to open over Apple Events
+    that it has not been let into before stops the call on a prompt asking
+    to grant access to it, for every new file (measured 2026-12-11: 10.7 s
+    while the prompt waited, and 60 s and a failed call when nobody saw it).
+    A file handed to Word through Launch Services, as Finder and `open` do,
+    comes with that access, and no prompt, in a folder Word had never seen.
+    Launch Services has no read-only switch, so open_document keeps a file
+    opened with read_only from being saved over itself.
+    """
+    from ..backend.mac import BUNDLE_ID
+
+    done = subprocess.run(["open", "-b", BUNDLE_ID, path], capture_output=True, text=True,
+                          timeout=30)
+    if done.returncode != 0:
+        raise RuntimeError(f"macOS could not hand '{path}' to Word: "
+                           f"{(done.stderr or done.stdout).strip() or done.returncode}")
+    from ..backend.documents import full_name_key
+
+    wanted = full_name_key(os.path.realpath(path))
+    deadline = time.monotonic() + OPEN_WAIT
+    while True:
+        new = [d for d in word.open_documents() if d.full_name not in before]
+        mine = [d for d in new if full_name_key(os.path.realpath(d.full_name)) == wanted]
+        if mine:
+            return mine[0]
+        if time.monotonic() > deadline:
+            raise RuntimeError(
+                f"'{path}' was handed to Word, but it is not among the open documents after "
+                f"{OPEN_WAIT:.0f} s. Word may be showing a dialog about the file (a repair, a "
+                "conversion, macros): answer it in Word and call word_open_document again.")
+        time.sleep(0.25)
+
+
 @mac_impl(documents._open_document_impl)
 def open_document(path, read_only, visible):
     from ..backend.documents import full_name_key
@@ -1119,15 +1188,15 @@ def open_document(path, read_only, visible):
     was = app.automation_security.get()
     app.automation_security.set(_k().msoAutomationSecurityForceDisable)
     try:
-        app.open(file_name=path, read_only=read_only, add_to_recent_files=False)
+        opened = _open_as_finder_does(word, path, before)
     finally:
         app.automation_security.set(was)
-    opened = [d for d in word.open_documents() if d.full_name not in before]
-    if len(opened) != 1:
-        raise RuntimeError(f"Word answered without error, but '{path}' is not among the "
-                           "open documents.")
-    word.target_full_name = opened[0].full_name
-    doc = app.documents[opened[0].index]
+    if read_only:
+        from ..backend.documents import full_name_key
+
+        word.kept_read_only.add(full_name_key(opened.full_name))
+    word.target_full_name = opened.full_name
+    doc = app.documents[opened.index]
     return {"success": True, **_summary(doc), "paragraphs": _count(doc),
             "note": "This document is now the target of calls without `document`."}
 
@@ -1210,6 +1279,10 @@ def save_document_as(path, overwrite, from_page=None, to_page=None, markup=False
     doc = word.document()
     ext = os.path.splitext(path)[1].lower()
     own = _full(doc)
+    from ..backend.documents import full_name_key
+
+    if ext != ".pdf" and full_name_key(path) == full_name_key(own):
+        _refuse_saving_over(doc, "saving it as itself")
     try:
         if ext == ".pdf":
             pages = _mac_save_pdf(word.get_app(), doc, path, from_page, to_page, markup)
@@ -1237,6 +1310,8 @@ def save_document_as(path, overwrite, from_page=None, to_page=None, markup=False
         # By file name only when it cannot be another document of that name.
         chosen = exact or (named if len(named) == 1 else [])
         word.target_full_name = chosen[0].full_name if chosen else None
+        # The document is the new file now, which read_only did not ask about.
+        _forget_read_only(own)
         own = word.target_full_name or own
     return {"success": True, "path": path, "bytes": os.path.getsize(path), "document": own}
 
