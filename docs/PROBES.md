@@ -626,3 +626,15 @@ windows here were 0, Word for Windows' 2.
 
 So a call works with deletions inline: `Worker.deletions_inline` switches a
 window in balloons to 2 for the call and back after it, on both platforms.
+
+## Filling a new table (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| Writing a cell's text, by Apple Events or through the bridge | 11 to 13 ms a cell, wherever the cell is; finding it by Apple Events 5 ms more |
+| Reading a cell's text through the bridge | About 1.5 ms a cell |
+| 20 writes in one bridge request with `Application.ScreenUpdating` off first | 61 ms, against 268 ms with it on |
+| `ScreenUpdating` after the request that set it off | On again: Word restores it when the request ends, a failed one too |
+| `ScreenUpdating` off for Apple Event writes (set in a request before them) | No gain (it is on again by then) |
+| `Cell(r, c)` through the bridge | Not passed: two arguments through CallByName. `Range.Cells.Item((r - 1) * columns + c)` reaches the same cell in a new table |
+| `word_insert_table`, before and after | 6 x 4: 1.28 s, 0.99 s. 20 x 5: 2.66 s, 1.06 s. 6 x 4 with column alignments: 1.72 s, 0.98 s |
