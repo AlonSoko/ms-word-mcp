@@ -645,3 +645,18 @@ window in balloons to 2 for the call and back after it, on both platforms.
 | `properties` of a paragraph's `paragraph format`: 60 paragraphs of six styles with alignment, indents, spacing, line spacing and direction set | 1,740 values, each the same; 0.8 s against 14.4 s |
 | `word_set_paragraph_format`, 1, 20 and 50 paragraphs | 0.49, 6.54, 15.63 s before; 0.27, 1.84, 3.98 s after; the same answers |
 | `word_format_text`, 1 and 20 matches, 3 whole paragraphs | 0.39, 5.41, 0.57 s before; 0.21, 1.15, 0.27 s after; the same answers |
+
+## Reading a font's colour (Word 16.114 on the Mac, 2026-12-11)
+
+| Text | `color` | `color index` | `color theme index` | VBA's `Font.Color` |
+|---|---|---|---|---|
+| Automatic (Normal) | {0, 0, 0} | `no highlight` | `no theme color` | 0xFF000000 (wdColorAutomatic) |
+| Black set by hand | {0, 0, 0} | `black` | `no theme color` | 0x00000000 |
+| Heading 1 (Accent 1, darker) | {65535, 49087, 0}: #FFBF00 | `blue` | `first accent theme color` | 0xD400BFFF |
+| Hyperlink style | {65535, 65535, 0}: #FFFF00 | | `hyperlink theme color` | 0xDA00FFFF |
+| Red and automatic in one range | {32639, 38550, 39064}: #7F9698 | missing value | `no theme color` | 0x0098967F (wdUndefined) |
+| #1F6FD0 set by hand | {7967, 28527, 53456} | `blue` (the nearest) | `no theme color` | 0x00D06F1F |
+| #7F9698 set by hand | {0, 0, 0} | `no highlight` | `no theme color` | 0xFF000000: Word made it automatic |
+
+So a theme colour, automatic and a colour differing across the range have no RGB of
+their own; the server answers None for them, as `hex_of` does on Windows.
