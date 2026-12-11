@@ -626,3 +626,13 @@ windows here were 0, Word for Windows' 2.
 
 So a call works with deletions inline: `Worker.deletions_inline` switches a
 window in balloons to 2 for the call and back after it, on both platforms.
+
+## Reading a style back (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `properties` of a style, its `font object` and its `paragraph format` | One event each, 8 to 70 ms, every property the server reads in it |
+| The same values asked one by one, for the 373 styles of a new document (93 paragraph, 29 character, 247 table, 4 list) | 9,599 values, each the same as in `properties`; 79.7 s against 7.1 s |
+| `word_get_style`, the 122 paragraph and character styles | The same answers; 0.43 s a style instead of 0.87 s |
+| `word_set_style` on Normal (font) | 1.13 s and 104 events before; 0.7 s and 44 after |
+| `count` of `Word styles` | -1708; `name local of every Word style` answers the names |
