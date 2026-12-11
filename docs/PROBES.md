@@ -626,3 +626,20 @@ windows here were 0, Word for Windows' 2.
 
 So a call works with deletions inline: `Worker.deletions_inline` switches a
 window in balloons to 2 for the call and back after it, on both platforms.
+
+## Styling inserted paragraphs (Word for Mac 16.114, 2026-12-11)
+
+`word_insert_paragraphs` with 93 paragraphs in 55 runs of one style (headings,
+body text and bullets, as agents write them) on a new document:
+
+| What | Time | Apple Events |
+|---|---|---|
+| Each run's start and end asked for, its style found and set, its font reset | 3.9 to 4.9 s | 461 to 492 |
+| The places from the text inserted, each style found once, the runs through the VBA bridge in one request | 0.53 s (1.05 s with the bridge loading) | 47 to 62 |
+| The same without the bridge, 3 events a run | 1.9 s | 204 to 225 |
+| `style of paragraphs 3 thru 5`, `start of content of text object of paragraphs 1 thru 10` | Refused (-1728) | |
+| `Range.Style` set through the bridge's `let` (CallByName), by a built-in number or a name | Set | |
+
+The places are the first paragraph's start plus each text's length in UTF-16
+units and its paragraph mark; Word is asked for the last paragraph's end, and
+when it disagrees (Word changed the text) each run's places are asked for.

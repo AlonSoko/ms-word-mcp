@@ -480,6 +480,71 @@ def _scroll(doc, start: int, end: int) -> None:
         pass
 
 
+def _new_spans(doc, texts: list[str], first: int) -> list[tuple[int, int]] | None:
+    """Where the paragraphs just inserted are, from their text: Word is asked
+    for the first one's start and the last one's end only, and None answers
+    when the last does not end where the text says (Word changed it)."""
+    start = _bounds(doc, first)[0]
+    spans = []
+    for text in texts:
+        end = start + _u16(text, len(text)) + 1  # the paragraph mark
+        spans.append((start, end))
+        start = end
+    if _bounds(doc, first + len(texts) - 1)[1] != spans[-1][1]:
+        return None
+    return spans
+
+
+def _styles_by_bridge(doc, runs, values, spans) -> bool:
+    """Every run's style and font reset in one request to the VBA bridge; False
+    when it cannot be used, and nothing is known to be done."""
+    from . import _vba
+    from ..backend.bridge import BridgeError, Unavailable
+
+    ops = []
+    for style, a, b in runs:
+        where = f"Range(n{spans[a][0]};n{spans[b][1]})"
+        ops += [("let", where, "Style", values[style]), ("call", where + "/Font", "Reset")]
+    try:
+        _vba.batch(_full(doc), ops)
+    except (Unavailable, BridgeError):
+        return False  # set again over Apple Events, which says what is wrong
+    return True
+
+
+def _style_paragraphs(doc, paragraphs, texts, first) -> None:
+    """A style on each run of paragraphs given one, and their font reset to it.
+
+    Asking Word where each run starts and ends, finding its style and setting
+    it was 9 Apple Events a run: 4.9 s for 93 paragraphs in 55 runs (Word
+    16.114, 2026-12-11). The places now come from the text just inserted,
+    each style is found once, and the runs are styled in one request to the
+    VBA bridge (0.03 s), or with 3 events a run without it. Word for Mac's
+    scripting refuses `paragraphs 3 thru 5` (-1728), so a run is one range.
+    """
+    runs = text_tools.style_runs(paragraphs)
+    if not runs:
+        return
+    found: dict = {}
+    for style, _, _ in runs:
+        if style not in found:
+            found[style] = _style_value(doc, style)  # says so when there is no such style
+    spans = _new_spans(doc, texts, first)
+    if spans is not None:
+        by_name = {style: BUILTIN_STYLES.get(" ".join(style.lower().split()), style)
+                   for style in found}
+        if _styles_by_bridge(doc, runs, by_name, spans):
+            return
+    for style, a, b in runs:
+        if spans is not None:
+            start, end = spans[a][0], spans[b][1]
+        else:
+            start, end = _bounds(doc, first + a)[0], _bounds(doc, first + b)[1]
+        rng = doc.create_range(start=start, end_=end)
+        rng.style.set(found[style])
+        rng.font_object.reset()
+
+
 @mac_impl(text_tools._insert_paragraphs_impl)
 def insert_paragraphs(paragraphs, after, before):
     doc = backend.word.document()
@@ -555,11 +620,7 @@ def insert_paragraphs(paragraphs, after, before):
     # A style goes on each run of paragraphs that share it, and the text is
     # read back in one call: a call or more a paragraph took 57 s for 1,000
     # paragraphs (docs/PROBES.md, Reading).
-    for style, a, b in text_tools.style_runs(paragraphs):
-        rng = doc.create_range(start=_bounds(doc, first + a)[0],
-                               end_=_bounds(doc, first + b)[1])
-        rng.style.set(_style_value(doc, style))
-        rng.font_object.reset()
+    _style_paragraphs(doc, paragraphs, texts, first)
     last = first + len(texts) - 1
     span = doc.create_range(start=_bounds(doc, first)[0], end_=_bounds(doc, last)[1])
     got = (span.content.get() or "").split("\r")
