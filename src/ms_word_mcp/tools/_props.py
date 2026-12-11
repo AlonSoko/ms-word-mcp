@@ -887,13 +887,29 @@ def mac_read_shading(owner) -> str | None:
     return _mac_hex(shade.background_pattern_color.get())
 
 
-def mac_read(obj, props) -> dict:
+def mac_properties(obj) -> dict:
+    """Every property of `obj` in one Apple Event (`properties`), by name;
+    empty when Word does not answer it. Measured on Word 16.114 (2026-12-11):
+    for the 373 styles of a new document, their fonts and paragraph formats,
+    the 9,599 values read this way were each the one `get` of the property
+    answers, in 7.1 s against 79.7 s one by one."""
+    try:
+        return {getattr(key, "name", None): value
+                for key, value in obj.properties.get().items()}
+    except Exception:  # noqa: BLE001 - read one by one instead
+        return {}
+
+
+def mac_read(obj, props, known: dict | None = None) -> dict:
+    """The props of `obj`; those in `known` (mac_properties) without asking
+    Word again."""
     out = {}
     for prop in props:
         if prop.mac is None:
             continue
         try:
-            out[prop.name] = _mac_read(prop, getattr(obj, prop.mac).get())
+            raw = known[prop.mac] if known and prop.mac in known else getattr(obj, prop.mac).get()
+            out[prop.name] = _mac_read(prop, raw)
         except Exception:  # noqa: BLE001
             continue
     return out
@@ -907,7 +923,11 @@ def mac_apply_line_spacing(fmt, rule, value) -> None:
         fmt.line_spacing.set(value * 12.0 if rule == "multiple" else value)
 
 
-def mac_read_line_spacing(fmt) -> dict:
-    name = _kname(fmt.line_spacing_rule.get())
+def mac_read_line_spacing(fmt, known: dict | None = None) -> dict:
+    known = known or {}
+    raw_rule = known["line_spacing_rule"] if "line_spacing_rule" in known \
+        else fmt.line_spacing_rule.get()
+    name = _kname(raw_rule)
     rule = next((k for k, v in LINE_SPACING_MAC.items() if v == name), None)
-    return describe_line_spacing(rule, fmt.line_spacing.get())
+    spacing = known["line_spacing"] if "line_spacing" in known else fmt.line_spacing.get()
+    return describe_line_spacing(rule, spacing)

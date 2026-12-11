@@ -1381,36 +1381,46 @@ def _bridged_style(doc, out: dict, kind: str) -> None:
 
 
 def _describe_mac_style(s, doc=None) -> dict:
-    raw = _name(s.style_type.get())
+    # The style, its font and its paragraph format are each read in one event
+    # (P.mac_properties) rather than about 85 (measured 2026-12-11): 0.87 s of
+    # the 1.1 s word_set_style took on a style.
+    known = P.mac_properties(s)
+
+    def get(name):
+        return known[name] if name in known else getattr(s, name).get()
+
+    raw = _name(get("style_type"))
     kind = STYLE_TYPES.get(raw, raw)
-    out = {"name": s.name_local.get(), "type": kind, "builtin": bool(s.built_in.get()),
-           "in_use": bool(s.in_use.get())}
+    out = {"name": get("name_local"), "type": kind, "builtin": bool(get("built_in")),
+           "in_use": bool(get("in_use"))}
     try:
-        out["description"] = s.description.get()
+        out["description"] = get("description")
     except Exception:  # noqa: BLE001
         pass
     if kind == "paragraph":
         out["linked"] = raw == "style_type_linked"
         out["base_style"] = _mac_style_name(s.base_style)
         out["next_style"] = _mac_style_name(s.next_paragraph_style)
-        out["automatically_update"] = bool(s.automatically_update.get())
-        out["no_space_between_same_style"] = bool(s.no_space_between_same.get())
+        out["automatically_update"] = bool(get("automatically_update"))
+        out["no_space_between_same_style"] = bool(get("no_space_between_same"))
     elif kind == "character":
         out["base_style"] = _mac_style_name(s.base_style)
     if kind in ("paragraph", "character"):
         from .checks import _mac_code
 
         try:
-            out.update(formatting.style_language(_mac_code(s.language_ID.get()),
-                                                 _mac_code(s.language_ID_east_asian.get()),
-                                                 s.no_proofing.get() is True))
+            out.update(formatting.style_language(_mac_code(get("language_ID")),
+                                                 _mac_code(get("language_ID_east_asian")),
+                                                 get("no_proofing") is True))
         except Exception:  # noqa: BLE001 - described without it
             pass
-        out["font"] = P.mac_read(s.font_object, P.FONT_PROPS)
+        font = s.font_object
+        out["font"] = P.mac_read(font, P.FONT_PROPS, P.mac_properties(font))
     if kind == "paragraph":
         fmt = s.paragraph_format
-        out["paragraph"] = {**P.mac_read(fmt, P.PARAGRAPH_PROPS),
-                            **P.mac_read_line_spacing(fmt)}
+        fmt_known = P.mac_properties(fmt)
+        out["paragraph"] = {**P.mac_read(fmt, P.PARAGRAPH_PROPS, fmt_known),
+                            **P.mac_read_line_spacing(fmt, fmt_known)}
         from . import _vba
 
         why = _vba.usable() if doc is not None else "no document to reach it in"
