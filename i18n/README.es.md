@@ -23,6 +23,12 @@ Un servidor MCP (Model Context Protocol) que da a los agentes de IA control sobr
 
 > **Estado:** versión inicial (0.x). Los nombres y argumentos de las herramientas aún pueden cambiar.
 
+## 🎬 Demostración
+
+Un agente redactando una propuesta de dos páginas en una ventana de Word abierta (a 4x):
+
+https://github.com/user-attachments/assets/74cf44dc-807b-4fd1-9a39-36a8a9e1b414
+
 ## ✨ Características principales
 
 - **Trabaja a tu lado**: cada escritura pasa por un rango, nunca por tu cursor ni tu selección. La ventana se desplaza hasta lo que cambió

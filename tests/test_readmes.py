@@ -132,3 +132,13 @@ def test_hebrew_inline_code_that_starts_or_ends_with_punctuation_reads_left_to_r
         if code[0].isalnum() and code[-1].isalnum():
             continue
         assert body[span.start() - 1:span.start()] == "\u200e" == body[span.end():span.end() + 1], code
+
+
+def test_each_shows_the_same_demo_video():
+    """The demo plays from a GitHub upload link on a line of its own; the
+    file itself is assets/demo/."""
+    pattern = r"^https://github\.com/user-attachments/assets/[0-9a-f-]+$"
+    links = {lang: re.findall(pattern, text(lang), re.MULTILINE) for lang in READMES}
+    assert len(links["en"]) == 1
+    assert all(found == links["en"] for found in links.values()), links
+    assert list((ROOT / "assets" / "demo").glob("*.mp4"))

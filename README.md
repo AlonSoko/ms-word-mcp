@@ -23,6 +23,12 @@ An MCP (Model Context Protocol) server that gives AI agents control of a live Mi
 
 > **Status:** early release (0.x). Tool names and arguments may still change.
 
+## 🎬 Demo
+
+An agent writing a two-page proposal in a live Word window (4x speed):
+
+https://github.com/user-attachments/assets/74cf44dc-807b-4fd1-9a39-36a8a9e1b414
+
 ## ✨ Key Features
 
 - **Working beside you** — Every write goes through a range, never your cursor or selection. The window scrolls to what changed
