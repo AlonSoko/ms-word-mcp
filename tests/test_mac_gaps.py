@@ -1,5 +1,6 @@
 """What Word for Mac's scripting lacks, through the VBA bridge (tools/_vba.py)."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -324,8 +325,16 @@ def _mac_table_of(columns):
     return tb, log
 
 
+class _Keywords:
+    """appscript's keywords, which Windows has not: any name answers itself."""
+
+    def __getattr__(self, name):
+        return name
+
+
 @pytest.fixture
 def mac_size(monkeypatch):
+    monkeypatch.setitem(sys.modules, "appscript", SimpleNamespace(k=_Keywords()))
     monkeypatch.setattr(tables, "_mac_size", lambda t: (3, 3))
     monkeypatch.setattr(tables, "_width_warning", lambda widths, room: [])
 
