@@ -122,11 +122,13 @@ def test_the_hebrew_readme_reads_right_to_left():
 def test_hebrew_inline_code_that_starts_or_ends_with_punctuation_reads_left_to_right():
     """In a right-to-left paragraph, punctuation at the edge of a code span
     takes the paragraph's direction: `{"tool": ...}` shows as `{ "tool"...`,
-    and `"$prev.key"` as `prev.key$`. GitHub keeps <span dir="ltr"> around it
-    (it drops <bdi>). Code blocks need nothing: GitHub gives them dir="auto"."""
+    and `"$prev.key"` as `prev.key$`. A left-to-right mark (U+200E) on each
+    side keeps it in order: GitHub's file view drops markup such as
+    <span dir="ltr"> and <bdi>. Code blocks need nothing: GitHub gives them
+    dir="auto"."""
     body = outside_code(text("he"))
     for span in re.finditer(r"(?<![`\w])`([^`\n]+)`(?!`)", body):
         code = span.group(1)
         if code[0].isalnum() and code[-1].isalnum():
             continue
-        assert body[:span.start()].endswith('<span dir="ltr">'), code
+        assert body[span.start() - 1:span.start()] == "\u200e" == body[span.end():span.end() + 1], code
