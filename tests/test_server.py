@@ -179,7 +179,7 @@ def test_the_docs_name_every_tool():
     table = [line for line in (ROOT / "TOOLS.md").read_text(encoding="utf-8").splitlines()
              if line.startswith("|")]
     assert set(re.findall(r"`(word_[a-z_]+)`", "\n".join(table))) == tools
-    for readme in (ROOT / "README.md", ROOT / "i18n" / "README.ja.md"):
+    for readme in (ROOT / "README.md", *sorted((ROOT / "i18n").glob("README.*.md"))):
         count = re.search(r"<!--tools-->(\d+)<!--/tools-->", readme.read_text(encoding="utf-8"))
         assert int(count.group(1)) == len(tools), readme.name
 
