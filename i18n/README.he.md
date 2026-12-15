@@ -46,7 +46,7 @@
 
 ## 🚀 התחלה
 
-ההגדרה הרגילה — עובדת ב־Claude Desktop, ב־Cursor, ב־`.mcp.json` וברוב לקוחות ה־MCP האחרים:
+ההגדרה הרגילה — עובדת ב־Claude Desktop, ב־Cursor, ב־<span dir="ltr">`.mcp.json`</span> וברוב לקוחות ה־MCP האחרים:
 
 ```json
 {
@@ -66,7 +66,7 @@
 claude mcp add --scope user word uvx ms-word-mcp
 ```
 
-**ברמת הפרויקט** (נשמר ב־`.mcp.json` ומשותף עם הצוות)
+**ברמת הפרויקט** (נשמר ב־<span dir="ltr">`.mcp.json`</span> ומשותף עם הצוות)
 ```bash
 claude mcp add --scope project word uvx ms-word-mcp
 ```
@@ -75,15 +75,15 @@ claude mcp add --scope project word uvx ms-word-mcp
 
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=ms-word-mcp&config=eyJ0eXBlIjoic3RkaW8iLCJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJtcy13b3JkLW1jcCJdfQ==)
 
-או הוסיפו ידנית ל־`~/.cursor/mcp.json` את ההגדרה הרגילה שלמעלה.
+או הוסיפו ידנית ל־<span dir="ltr">`~/.cursor/mcp.json`</span> את ההגדרה הרגילה שלמעלה.
 
 ### Claude Desktop
 
-ערכו את `claude_desktop_config.json` עם ההגדרה הרגילה שלמעלה. הוא נמצא ב־`%APPDATA%\Claude\` ב־Windows וב־`~/Library/Application Support/Claude/` ב־macOS.
+ערכו את `claude_desktop_config.json` עם ההגדרה הרגילה שלמעלה. הוא נמצא ב־<span dir="ltr">`%APPDATA%\Claude\`</span> ב־Windows וב־<span dir="ltr">`~/Library/Application Support/Claude/`</span> ב־macOS.
 
 ### Codex
 
-ערכו את `~/.codex/config.toml`:
+ערכו את <span dir="ltr">`~/.codex/config.toml`</span>:
 
 ```toml
 [mcp_servers.ms-word-mcp]
@@ -185,7 +185,7 @@ uv sync
 
 `word_set_style` מגדיר כל מאפיין של תו ושל פסקה על סגנון; `word_format_text` ו־`word_set_paragraph_format` מקבלים את אותם מאפיינים עבור החריגים. השמות האנגליים של הסגנונות המובנים ("Normal", ‏"Heading 1", ‏"TOC 1"...) עובדים בכל שפה של Word.
 
-טקסט מימין לשמאל (עברית, ערבית): `direction: "right_to_left"` על פסקאות או על סגנון. Word שומר על יישור ההתחלה או הסוף של פסקה כשהכיוון שלה משתנה, לכן תנו `alignment` באותה קריאה כדי לבחור את הצד; התשובה אומרת מתי הצד התהפך. הכיוון החדש של סגנון מגיע לפסקאות שיש להן רק את הסגנון (Word משאיר אותן כפי שהיו וכותב על כל אחת את הכיוון הישן; השרת נותן להן את החדש). השפה שלהן מסומנת עם `word_set_language`, שקובע את שפת הכתב המורכב של Word לעברית ולערבית; לסגנון אי אפשר לקבוע שפה. פסקה שמתחילה במספר עלולה לאבד את הרווח שאחריו: סימן מימין לשמאל (U+200F) בתחילת הטקסט שומר עליו.
+טקסט מימין לשמאל (עברית, ערבית): <span dir="ltr">`direction: "right_to_left"`</span> על פסקאות או על סגנון. Word שומר על יישור ההתחלה או הסוף של פסקה כשהכיוון שלה משתנה, לכן תנו `alignment` באותה קריאה כדי לבחור את הצד; התשובה אומרת מתי הצד התהפך. הכיוון החדש של סגנון מגיע לפסקאות שיש להן רק את הסגנון (Word משאיר אותן כפי שהיו וכותב על כל אחת את הכיוון הישן; השרת נותן להן את החדש). השפה שלהן מסומנת עם `word_set_language`, שקובע את שפת הכתב המורכב של Word לעברית ולערבית; לסגנון אי אפשר לקבוע שפה. פסקה שמתחילה במספר עלולה לאבד את הרווח שאחריו: סימן מימין לשמאל (U+200F) בתחילת הטקסט שומר עליו.
 
 ### 🧮 משוואות
 
@@ -212,7 +212,7 @@ uv sync
 | `WORD_TOOL_MODE` | `catalog` | `catalog` מציג שלושה כלים שמגיעים אל השאר; `full` מציג כל כלי. |
 | `WORD_FOLLOW_EDITS` | `on` | גלילת חלון המסמך אל כל שינוי. `word_follow_edits` מפעיל או מכבה אותה בזמן שהשרת רץ. |
 | `WORD_ALLOW_ACTIVE_FIELDS` | `off` | התרת שדות שפונים אל מחוץ למסמך: INCLUDETEXT, ‏INCLUDEPICTURE, ‏INCLUDE, ‏LINK, ‏IMPORT, ‏RD, ‏EMBED, ‏DATABASE, ‏DDE, ‏DDEAUTO, ‏MACROBUTTON, ‏PRINT, ‏ASK, ‏FILLIN. כשכבוי, `word_insert_field` דוחה אותם ו־`word_update_fields` משאיר את אלה שכבר במסמך כפי שהם. כשפעיל, Word עשוי לעצור ולשאול אתכם עליהם בחלון דו־שיח משלו, והכלי מחכה עד שתענו. |
-| `WORD_ALLOW_NETWORK_PATHS` | `off` | התרת קבצים לפי נתיב רשת (`\\server\share\...`). כשכבוי, הם נדחים: שמירה לנתיב כזה שולחת את המסמך לאותו שרת, ואפילו בדיקה אם הקובץ קיים מתחברת אליו עם פרטי ההזדהות שלכם. |
+| `WORD_ALLOW_NETWORK_PATHS` | `off` | התרת קבצים לפי נתיב רשת (<span dir="ltr">`\\server\share\...`</span>). כשכבוי, הם נדחים: שמירה לנתיב כזה שולחת את המסמך לאותו שרת, ואפילו בדיקה אם הקובץ קיים מתחברת אליו עם פרטי ההזדהות שלכם. |
 | `WORD_VBA_BRIDGE` | `on` | טעינת גשר ה־VBA של השרת ל־Word: כמה מאקרו שקוראים פסקאות ומחפשים ומחליפים בקריאה אחת, וב־Mac נותנים להערות את התשובות ואת מצב "בוצע" שלהן. כשכבוי, הכול נקרא כמו קודם, לאט יותר, וב־Mac תשובה להערה או סימון שלה כפתורה נדחים. ראו [גשר ה־VBA](#the-vba-bridge). |
 | `WORD_EXTENSIONS` | כבוי | טעינת הרחבות לתוספות Word של צד שלישי, לפי שם (`mendeley`), מופרדות בפסיקים, או `all`. כבוי כברירת מחדל. ראו [docs/EXTENSIONS.md](../docs/EXTENSIONS.md). |
 | `WORD_MAC_FILES_DIR` | התיקייה של המסמך | ‏macOS: איפה Word כותב לרגע את ה־PDF שממנו מצוירת תמונת העמוד. כברירת מחדל התיקייה של המסמך עצמו, או התיקייה של Word עצמו למסמך שמעולם לא נשמר. |
@@ -238,8 +238,8 @@ uv sync
 | כלי | מה הוא עושה |
 |---|---|
 | `word_describe` | בלי שמות: רשימת כל הכלים, שורה לכל אחד. עם שמות: התיאור המלא והארגומנטים שלהם. |
-| `word_run` | מריץ כלי אחד: `{"tool": "word_insert_paragraphs", "params": {...}}`. |
-| `word_run_steps` | מריץ כמה כלים לפי הסדר, בקריאה אחת. שלב יכול להשתמש במה ששלב קודם ענה: `"$prev.key"` הוא ה־`key` של השלב הקודם, ו־`"$2.inserted.0.index"` של השלב השני. השלב הראשון שנכשל עוצר את הריצה ואומר למה. |
+| `word_run` | מריץ כלי אחד: <span dir="ltr">`{"tool": "word_insert_paragraphs", "params": {...}}`</span>. |
+| `word_run_steps` | מריץ כמה כלים לפי הסדר, בקריאה אחת. שלב יכול להשתמש במה ששלב קודם ענה: <span dir="ltr">`"$prev.key"`</span> הוא ה־`key` של השלב הקודם, ו־<span dir="ltr">`"$2.inserted.0.index"`</span> של השלב השני. השלב הראשון שנכשל עוצר את הריצה ואומר למה. |
 
 הכלים עצמם זהים. מה שמצב קטלוג מוותר עליו הוא שליטה ברמת הכלי בלקוח: אישור או חסימה של כלי לפי שמו חלים על שלושת הכלים שלמעלה ולא על כל כלי. לקוח שנשען על זה מגדיר `WORD_TOOL_MODE=full`.
 
@@ -309,7 +309,7 @@ AI שמשתמש בכלים האלה יכול לקרוא ולשנות כל מסמ
 
 - כל שינוי הוא צעד ביטול נפרד, כי מילון הסקריפטים של Word ל־Mac לא יכול לקבץ אותם. הכלים אומרים זאת בתשובות שלהם. החלפה דרך [גשר ה־VBA](#the-vba-bridge) היא צעד אחד.
 - טעינת [גשר ה־VBA](#the-vba-bridge) בפעם הראשונה פותחת לשנייה בערך מסמך שנוצר מהתבנית שלו, ומשאירה את התבנית וקובץ נעילה בתיקייה של Word עצמו.
-- ‏Word ל־Mac רץ בארגז חול: הוא כותב בלי לשאול רק בתוך `~/Library/Containers/com.microsoft.Word/Data/Documents`, ושמירה במקום אחר עלולה לגרום ל־Word לבקש גישה.
+- ‏Word ל־Mac רץ בארגז חול: הוא כותב בלי לשאול רק בתוך <span dir="ltr">`~/Library/Containers/com.microsoft.Word/Data/Documents`</span>, ושמירה במקום אחר עלולה לגרום ל־Word לבקש גישה.
 - ‏Word שואל אתכם על כל קובץ מחוץ לתיקייה שלו, לכן `word_insert_picture` שם עותק בתיקייה של Word לרגע וקורא אותו משם. בפעם הראשונה macOS עשויה לשאול פעם אחת אם היישום שהשרת רץ בו רשאי להשתמש בנתונים של Word.
 - `word_get_page_image` גורם ל־Word לשמור PDF ליד המסמך לרגע. למסמך שמעולם לא נשמר, ה־PDF נשמר בתיקייה של Word עצמו, ו־macOS עשויה לשאול את אותה שאלה.
 - ‏Word ל־Mac יוצר טבלה רק במסמך הפעיל, לכן הוספת טבלה מביאה את המסמך שלה לחזית לרגע, ואז מחזירה את זה שהיה פעיל קודם.
@@ -325,7 +325,7 @@ uv run python scripts/live_check.py # runs every tool on a real Word, in a scrat
 
 הבדיקה החיה יוצרת מסמך, מריצה עליו את הכלים, מדפיסה PASS או FAIL לכל צעד, מייצאת PDF וסוגרת את המסמך. היא לא נוגעת באף מסמך אחר.
 
-ב־Windows, כשלקוח מריץ את השרת, `uv sync` לא יכול להחליף את `.venv\Scripts\ms-word-mcp.exe`; הריצו את הבדיקות עם `uv run --no-sync`, או עצרו קודם את השרת.
+ב־Windows, כשלקוח מריץ את השרת, `uv sync` לא יכול להחליף את <span dir="ltr">`.venv\Scripts\ms-word-mcp.exe`</span>; הריצו את הבדיקות עם `uv run --no-sync`, או עצרו קודם את השרת.
 
 ## 📄 רישיון
 

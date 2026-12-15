@@ -15,8 +15,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 BLOB = "https://github.com/ykuwai/ms-word-mcp/blob/main/"
 
-# Every README, English first. The others are translations of it. Their
-# links are whole URLs, since PyPI shows the English one too.
+# Every README, English first. The others are translations of it. The
+# English one links with whole URLs, since PyPI shows it too.
 READMES = {
     "en": "README.md",
     "ja": "i18n/README.ja.md",
@@ -54,12 +54,14 @@ def test_each_has_the_same_language_bar(lang):
             assert f"({other})</a>" in body, f"{READMES[lang]} does not give {other}'s code"
 
 
+def _levels(body):
+    return [len(m) for m in re.findall(r"^(#+) ", outside_code(body), re.MULTILINE)]
+
+
 @pytest.mark.parametrize("lang", TRANSLATIONS)
-def test_each_has_the_same_headings(lang):
-    for level in ("## ", "### "):
-        pattern = rf"^{level}"
-        assert (len(re.findall(pattern, outside_code(text(lang)), re.MULTILINE))
-                == len(re.findall(pattern, outside_code(text("en")), re.MULTILINE))), level
+def test_each_has_the_same_headings_in_the_same_order(lang):
+    """The same sections at the same levels, one after another as in English."""
+    assert _levels(text(lang)) == _levels(text("en"))
 
 
 @pytest.mark.parametrize("lang", TRANSLATIONS)
@@ -96,6 +98,15 @@ def test_links_into_the_repository_reach_a_file(lang):
 
 
 @pytest.mark.parametrize("lang", sorted(READMES))
+def test_relative_links_reach_a_file(lang):
+    folder = (ROOT / READMES[lang]).parent
+    for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", outside_code(text(lang))):
+        if "://" in target or target.startswith("mailto:"):
+            continue
+        assert (folder / target).resolve().exists(), f"{READMES[lang]} links to {target}"
+
+
+@pytest.mark.parametrize("lang", sorted(READMES))
 def test_code_blocks_are_closed(lang):
     assert len(re.findall(r"^```", text(lang), re.MULTILINE)) % 2 == 0
 
@@ -106,3 +117,16 @@ def test_the_hebrew_readme_reads_right_to_left():
     assert body.rstrip().endswith("</div>")
     # Markdown inside an HTML block needs a blank line on each side.
     assert '<div dir="rtl">\n\n' in body and "\n\n</div>" in body
+
+
+def test_hebrew_inline_code_that_starts_or_ends_with_punctuation_reads_left_to_right():
+    """In a right-to-left paragraph, punctuation at the edge of a code span
+    takes the paragraph's direction: `{"tool": ...}` shows as `{ "tool"...`,
+    and `"$prev.key"` as `prev.key$`. GitHub keeps <span dir="ltr"> around it
+    (it drops <bdi>). Code blocks need nothing: GitHub gives them dir="auto"."""
+    body = outside_code(text("he"))
+    for span in re.finditer(r"(?<![`\w])`([^`\n]+)`(?!`)", body):
+        code = span.group(1)
+        if code[0].isalnum() and code[-1].isalnum():
+            continue
+        assert body[:span.start()].endswith('<span dir="ltr">'), code

@@ -27,7 +27,7 @@ Um servidor MCP (Model Context Protocol) que dá a agentes de IA o controle de u
 
 - **Trabalha ao seu lado**: toda escrita passa por um intervalo, nunca pelo seu cursor ou pela sua seleção. A janela rola até o que mudou
 - **Releitura após cada escrita**: o resultado diz o que o Word de fato contém agora e lista em `warnings` o que não foi aplicado
-- **Todos os sistemas de escrita**: texto latino, do Leste Asiático (chinês, japonês, coreano) e de escrita complexa (árabe, hebraico...) tem cada um a sua fonte; espaçamento em grade, ruby, marcas de ênfase, texto vertical e numeração em largura total já vêm prontos
+- **Todos os sistemas de escrita**: texto latino, do Leste Asiático (chinês, japonês, coreano) e de escrita complexa (árabe, hebraico...) têm cada um a sua fonte; espaçamento em grade, ruby, marcas de ênfase, texto vertical e numeração em largura total já vêm prontos
 - **Estilos primeiro**: toda propriedade de caractere e de parágrafo pode ser definida num estilo, além de no texto, então a aparência de um documento é definida uma só vez
 - **Equações**: a partir de LaTeX ou UnicodeMath, montadas pelo próprio editor de equações do Word e numeradas (1), (2)... na margem direita por campos que se renumeram sozinhos
 - **Enxerga a página**: `word_get_page_image` dá ao modelo uma imagem da página do jeito que o Word a diagrama, sem capturar a sua tela
