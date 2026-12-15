@@ -742,5 +742,13 @@ their own; the server answers None for them, as `hex_of` does on Windows.
 | Cells merged across a row | false | -1728 | Refused |
 | Cells merged down a column | false | Each column | Set |
 
+Through the server (the probe's second part), with the bridge on and off:
+
+| Step | Before | After |
+|---|---|---|
+| `word_delete_table_columns` on the bordered table, bridge off | Refused as merged | Deleted |
+| `word_set_table` with `style` and `column_widths` after a merge across a row | Refused, the style already set ("Table Grid") | Refused before anything changes ("Table Normal" kept) |
+
 So `uniform` does not say whether cells are merged, as on Windows: the server
-reaches every column first and refuses widths only when Word cannot.
+reaches every column first, before changing anything, and refuses only when
+Word cannot (-1728); any other failure is answered as it is.

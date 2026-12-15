@@ -232,15 +232,40 @@ def test_on_the_mac_columns_of_other_widths_are_deleted_through_the_bridge(word,
     assert deleted == [3, 2] and out["columns"] == 2
 
 
-def test_without_the_bridge_columns_of_a_table_not_uniform_are_refused(word, monkeypatch):
+def _unreachable():
+    raise RuntimeError("Command failed: OSERROR: -1728 MESSAGE: The object you are "
+                       "trying to access does not exist")
+
+
+def _bridgeless_table(word, monkeypatch, reachable):
     word({})
     word.off()
-    tb = SimpleNamespace(uniform=SimpleNamespace(get=lambda: False))
+    deleted = []
+    columns = {i: SimpleNamespace(
+        width=SimpleNamespace(get=(lambda: 100.0) if reachable else _unreachable),
+        delete=lambda i=i: deleted.append(i)) for i in range(1, 5)}
+    tb = SimpleNamespace(uniform=SimpleNamespace(get=lambda: False), columns=columns)
     monkeypatch.setattr(tables, "_mac_table", lambda d, n: tb)
-    monkeypatch.setattr(tables, "_mac_size", lambda t: (2, 4))
+    monkeypatch.setattr(tables, "_mac_size", lambda t: (2, 4 - len(deleted)))
+    monkeypatch.setattr(tables, "_mac_grid", lambda t: [])
+    monkeypatch.setattr(tables, "_mac_span", lambda d, t: {})
     monkeypatch.setattr(tables.backend, "word", SimpleNamespace(document=lambda: None))
+    return deleted
+
+
+def test_without_the_bridge_columns_merged_across_a_row_are_refused(word, monkeypatch):
+    deleted = _bridgeless_table(word, monkeypatch, reachable=False)
     with pytest.raises(ValueError, match="merged cells"):
         tables._mac_delete_columns(1, 2, 3)
+    assert deleted == []
+
+
+def test_without_the_bridge_columns_of_a_table_not_uniform_are_deleted(word, monkeypatch):
+    # `uniform` reads false once the cells' borders are set, with no cell
+    # merged (measured): the columns are reachable and Word deletes them.
+    deleted = _bridgeless_table(word, monkeypatch, reachable=True)
+    out = tables._mac_delete_columns(1, 2, 3)
+    assert deleted == [3, 2] and out["columns"] == 2
 
 
 # -- text that overflows a shape on the Mac -----------------------------------------
@@ -299,7 +324,6 @@ def test_on_the_mac_a_header_shape_is_reached_through_its_header(word, monkeypat
     assert shape == {"AlternativeText": "Logo"}
 
 
-
 # -- column widths of a table whose `uniform` reads false ---------------------------
 
 class _Column:
@@ -310,8 +334,10 @@ class _Column:
         self.width = SimpleNamespace(get=self._get, set=lambda v: log.append((i, v)))
 
     def _get(self):
-        if not self.reachable:
-            raise RuntimeError("OSERROR: -1728")
+        if self.reachable is False:
+            _unreachable()
+        if self.reachable is not True:
+            raise self.reachable
         return 100.0
 
 
@@ -351,7 +377,20 @@ def test_on_the_mac_widths_are_set_though_uniform_reads_false(mac_size):
 
 
 def test_on_the_mac_a_column_out_of_reach_refuses_the_widths_and_changes_none(mac_size):
+    # A cell merged across a row: the style, borders and fit are not touched
+    # either, so "nothing was changed" holds.
     tb, log = _mac_table_of([True, False, True])
+    touched = []
+    tb.border_options = SimpleNamespace(enable_borders=SimpleNamespace(
+        set=lambda v: touched.append("borders")))
+    tb.auto_fit_behavior = lambda behavior: touched.append("fit")
     with pytest.raises(ValueError, match="merged cells, so its columns have no single width"):
+        tables._mac_apply_look(None, tb, None, None, True, [100, 100, 100], "fixed", None)
+    assert log == [] and touched == []
+
+
+def test_on_the_mac_other_failures_reaching_a_column_are_not_called_merges(mac_size):
+    tb, log = _mac_table_of([True, TimeoutError("Word did not answer"), True])
+    with pytest.raises(TimeoutError):
         tables._mac_apply_look(None, tb, None, None, None, [100, 100, 100], "fixed", None)
     assert log == []
