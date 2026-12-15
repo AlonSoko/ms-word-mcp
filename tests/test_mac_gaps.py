@@ -297,3 +297,52 @@ def test_on_the_mac_a_header_shape_is_reached_through_its_header(word, monkeypat
     remote.AlternativeText = "Logo"
     assert shape == {"AlternativeText": "Logo"}
 
+
+
+# -- column widths of a table whose `uniform` reads false ---------------------------
+
+class _Column:
+    def __init__(self, log, i, reachable):
+        self.log, self.i, self.reachable = log, i, reachable
+        for name in ("preferred_width_type", "preferred_width"):
+            setattr(self, name, SimpleNamespace(set=lambda v: None))
+        self.width = SimpleNamespace(get=self._get, set=lambda v: log.append((i, v)))
+
+    def _get(self):
+        if not self.reachable:
+            raise RuntimeError("OSERROR: -1728")
+        return 100.0
+
+
+def _mac_table_of(columns):
+    log = []
+    cols = {i: _Column(log, i, ok) for i, ok in enumerate(columns, start=1)}
+    tb = SimpleNamespace(uniform=SimpleNamespace(get=lambda: False),
+                         columns=cols,
+                         preferred_width_type=SimpleNamespace(set=lambda v: None),
+                         auto_fit_behavior=lambda behavior: None)
+    return tb, log
+
+
+@pytest.fixture
+def mac_size(monkeypatch):
+    monkeypatch.setattr(tables, "_mac_size", lambda t: (3, 3))
+    monkeypatch.setattr(tables, "_width_warning", lambda widths, room: [])
+
+
+def test_on_the_mac_widths_are_set_though_uniform_reads_false(mac_size):
+    # Word for Mac reads `uniform` false once a table's borders are set,
+    # though no cell is merged (measured): the columns are reachable.
+    tb, log = _mac_table_of([True, True, True])
+    doc = SimpleNamespace(page_setup=SimpleNamespace(
+        **{n: SimpleNamespace(get=lambda: 0) for n in
+           ("page_width", "left_margin", "right_margin", "gutter")}))
+    tables._mac_apply_look(doc, tb, None, None, None, [138, 255, 75], "fixed", None)
+    assert log == [(1, 138), (2, 255), (3, 75)]
+
+
+def test_on_the_mac_a_column_out_of_reach_refuses_the_widths_and_changes_none(mac_size):
+    tb, log = _mac_table_of([True, False, True])
+    with pytest.raises(ValueError, match="merged cells, so its columns have no single width"):
+        tables._mac_apply_look(None, tb, None, None, None, [100, 100, 100], "fixed", None)
+    assert log == []

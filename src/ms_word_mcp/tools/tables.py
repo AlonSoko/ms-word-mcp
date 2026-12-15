@@ -1096,9 +1096,16 @@ def _mac_apply_look(doc, tb, style, header_rows, borders, column_widths, autofit
         if len(column_widths) != n_cols:
             raise ValueError(f"column_widths has {len(column_widths)} entries; the table "
                              f"has {n_cols} columns.")
-        if not tb.uniform.get():
-            raise ValueError("This table has merged cells, so its columns have no single "
-                             "width to set. Set widths before merging.")
+        # `uniform` is not asked: it reads false for a table no cell of which
+        # was merged once its cells' borders are set (word_format_table_cells,
+        # measured), as Windows reads it false too. A cell merged across a row makes the
+        # columns unreachable (-1728); one merged down a column leaves them
+        # reachable, and their widths are set (measured). Every column is
+        # reached before any is changed, so a refusal changes nothing.
+        with _columns_reachable("its columns have no single width to set. Set widths "
+                                "before merging"):
+            for i in range(1, n_cols + 1):
+                tb.columns[i].width.get()
         tb.preferred_width_type.set(k.preferred_width_auto)
         for i, width in enumerate(column_widths, start=1):
             col = tb.columns[i]

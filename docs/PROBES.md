@@ -727,3 +727,20 @@ after paragraph 160, searched by `word_format_text` with `match`:
 
 So a theme colour, automatic and a colour differing across the range have no RGB of
 their own; the server answers None for them, as `hex_of` does on Windows.
+
+## Column widths of a table without merged cells (Word for Mac 16.115, 2026-12-15)
+
+`scripts/probes/mac_table_widths_mixed.py`, and the calls of a table built with
+`word_insert_table` (`column_widths` 150, 230, 88) and then formatted with
+`word_format_table_cells`:
+
+| Table | `uniform` | Reaching `columns[i]` | Setting the widths |
+|---|---|---|---|
+| New, then columns of other widths set | true | Each column | Set |
+| Made with `column_widths`, before formatting | true | Each column | Set |
+| Its cells' borders set (`word_format_table_cells` with `borders`) | false | Each column; every cell 150, 230, 88 | Set (138, 255, 75), where the server had refused it as merged |
+| Cells merged across a row | false | -1728 | Refused |
+| Cells merged down a column | false | Each column | Set |
+
+So `uniform` does not say whether cells are merged, as on Windows: the server
+reaches every column first and refuses widths only when Word cannot.
