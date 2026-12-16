@@ -420,20 +420,20 @@ def _grid(tb, start_row: int = 1, limit: int = MAX_ROWS_PER_READ) -> list[list[s
 
 
 @contextmanager
-def _columns_reachable(what: str, only: str | None = None):
+def _columns_reachable(what: str, only: int | None = None):
     """Answer Word's refusal to reach a column of a table with merged cells.
 
     Table.Uniform is not asked first: it read False on Windows for a table
     no cell of which had been merged (live check), while Columns(i) worked.
-    With `only`, an error whose text does not hold it is another failure
-    and goes up as it is.
+    With `only`, an error of another number is another failure and goes up
+    as it is.
     """
     try:
         yield
     except ValueError:
         raise
     except Exception as exc:  # noqa: BLE001 - Word's refusal, answered
-        if only is not None and only not in str(exc):
+        if only is not None and getattr(exc, "errornumber", None) != only:
             raise
         raise ValueError(f"This table has merged cells, so {what}. Nothing after "
                          "that was changed.") from None
@@ -1075,18 +1075,23 @@ def _mac_set_style(doc, tb, name: str) -> None:
 
 
 WIDTHS_UNREACHABLE = "its columns have no single width to set. Set widths before merging"
-MAC_NO_OBJECT = "-1728"  # Word for Mac: the object you are trying to access does not exist
+MAC_NO_OBJECT = -1728  # Word for Mac: the object you are trying to access does not exist
 
 
 def _mac_columns_reachable(tb, what: str) -> None:
     """Reach every column, changing nothing: Word for Mac refuses (-1728)
     when a cell is merged across a row.
 
-    `uniform` is not asked: it reads false for a table no cell of which was
-    merged once its cells' borders are set (word_format_table_cells,
-    measured), as Windows reads it false too. A cell merged down a column
-    leaves the columns reachable (measured).
+    `uniform` reading false is not taken for merged cells: it does so too
+    once the cells' borders are set (word_format_table_cells, measured), as
+    on Windows. A cell merged down a column leaves the columns reachable
+    (measured). Reading true, it saves reaching them one by one.
+
+    A refusal while the columns are changed afterwards is not answered as
+    merged cells: some may be changed by then, which error_text says.
     """
+    if tb.uniform.get():
+        return
     with _columns_reachable(what, only=MAC_NO_OBJECT):
         for i in range(1, _mac_size(tb)[1] + 1):
             tb.columns[i].width.get()
@@ -1127,12 +1132,11 @@ def _mac_apply_look(doc, tb, style, header_rows, borders, column_widths, autofit
         tb.auto_fit_behavior(behavior=getattr(k, "auto_fit_" + autofit))
     if column_widths is not None:
         tb.preferred_width_type.set(k.preferred_width_auto)
-        with _columns_reachable(WIDTHS_UNREACHABLE, only=MAC_NO_OBJECT):
-            for i, width in enumerate(column_widths, start=1):
-                col = tb.columns[i]
-                col.preferred_width_type.set(k.preferred_width_points)
-                col.preferred_width.set(width)
-                col.width.set(width)
+        for i, width in enumerate(column_widths, start=1):
+            col = tb.columns[i]
+            col.preferred_width_type.set(k.preferred_width_points)
+            col.preferred_width.set(width)
+            col.width.set(width)
     if alignment is not None:
         tb.row_options.alignment.set(getattr(k, "align_row_" + alignment))
     if column_widths is None:
@@ -1567,12 +1571,9 @@ def _mac_delete_columns(table, start, end):
     else:
         # Without the bridge each column is reached first: Word for Mac
         # refuses (-1728) only when a cell is merged across a row.
-        if not tb.uniform.get():
-            _mac_columns_reachable(tb, "Word cannot reach its columns one by one")
-        with _columns_reachable("Word cannot reach its columns one by one",
-                                only=MAC_NO_OBJECT):
-            for c in range(end, start - 1, -1):
-                tb.columns[c].delete()
+        _mac_columns_reachable(tb, "Word cannot reach its columns one by one")
+        for c in range(end, start - 1, -1):
+            tb.columns[c].delete()
     return {"success": True, "table": table, "columns": _mac_size(tb)[1],
             "cells": _mac_grid(tb), "paragraphs": _mac_span(doc, tb)}
 

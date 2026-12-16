@@ -7,7 +7,7 @@ import pytest
 
 from ms_word_mcp.backend import bridge
 from ms_word_mcp.tools import _props as P
-from ms_word_mcp.tools import _vba, mac, shapes, tables
+from ms_word_mcp.tools import _common, _vba, mac, shapes, tables
 
 
 class _Model:
@@ -232,9 +232,18 @@ def test_on_the_mac_columns_of_other_widths_are_deleted_through_the_bridge(word,
     assert deleted == [3, 2] and out["columns"] == 2
 
 
+class _NoObject(Exception):
+    """What appscript raises when Word for Mac refuses to reach an object."""
+
+    errornumber = -1728
+
+    def __str__(self):
+        return ("Command failed:\n\t\tOSERROR: -1728\n\t\tMESSAGE: The object you are "
+                "trying to access does not exist")
+
+
 def _unreachable():
-    raise RuntimeError("Command failed: OSERROR: -1728 MESSAGE: The object you are "
-                       "trying to access does not exist")
+    raise _NoObject
 
 
 def _bridgeless_table(word, monkeypatch, reachable):
@@ -266,6 +275,17 @@ def test_without_the_bridge_columns_of_a_table_not_uniform_are_deleted(word, mon
     deleted = _bridgeless_table(word, monkeypatch, reachable=True)
     out = tables._mac_delete_columns(1, 2, 3)
     assert deleted == [3, 2] and out["columns"] == 2
+
+
+def test_a_column_refused_after_another_was_deleted_does_not_say_nothing_changed(
+        word, monkeypatch):
+    deleted = _bridgeless_table(word, monkeypatch, reachable=True)
+    tables._mac_table(None, 1).columns[2].delete = _unreachable
+    with pytest.raises(_NoObject) as refused:
+        tables._mac_delete_columns(1, 2, 3)
+    assert deleted == [3]
+    said = _common.error_text(refused.value)
+    assert "Part of it may have been done" in said and "merged" not in said
 
 
 # -- text that overflows a shape on the Mac -----------------------------------------
@@ -389,8 +409,23 @@ def test_on_the_mac_a_column_out_of_reach_refuses_the_widths_and_changes_none(ma
     assert log == [] and touched == []
 
 
+def test_on_the_mac_a_width_refused_after_another_was_set_does_not_say_nothing_changed(mac_size):
+    tb, log = _mac_table_of([True, True, True])
+    tb.columns[2].width.set = lambda v: _unreachable()
+    with pytest.raises(_NoObject):
+        tables._mac_apply_look(None, tb, None, None, None, [138, 255, 75], "fixed", None)
+    assert log == [(1, 138)]
+
+
+def test_on_the_mac_a_uniform_table_is_not_reached_column_by_column(mac_size):
+    # As word_insert_table's new table is: one question, not one per column.
+    tb, _ = _mac_table_of([False, False, False])
+    tb.uniform = SimpleNamespace(get=lambda: True)
+    tables._mac_check_widths(tb, [100, 100, 100])
+
+
 def test_on_the_mac_other_failures_reaching_a_column_are_not_called_merges(mac_size):
-    tb, log = _mac_table_of([True, TimeoutError("Word did not answer"), True])
+    tb, log = _mac_table_of([True, TimeoutError("Word did not answer -1728"), True])
     with pytest.raises(TimeoutError):
         tables._mac_apply_look(None, tb, None, None, None, [100, 100, 100], "fixed", None)
     assert log == []
