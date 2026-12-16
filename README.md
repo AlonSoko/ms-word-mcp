@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>English (en)</strong> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ja.md">日本語 (ja)</a>
+  <strong>English (en)</strong> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ja.md">日本語 (ja)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.zh-CN.md">简体中文 (zh-CN)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.es.md">Español (es)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.pt-BR.md">Português (pt-BR)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.he.md">עברית (he)</a>
 </p>
 
 <p align="center">
@@ -22,6 +22,12 @@
 An MCP (Model Context Protocol) server that gives AI agents control of a live Microsoft Word, over COM on Windows and Apple Events on macOS. Unlike file-based libraries such as python-docx, it works in the Word you have open, and you can keep typing while it writes elsewhere in the same document.
 
 > **Status:** early release (0.x). Tool names and arguments may still change.
+
+## 🎬 Demo
+
+An agent writing a two-page proposal in a live Word window (4x speed):
+
+https://github.com/user-attachments/assets/74cf44dc-807b-4fd1-9a39-36a8a9e1b414
 
 ## ✨ Key Features
 
