@@ -15,19 +15,15 @@
   <a href="https://github.com/ykuwai/ms-word-mcp/stargazers"><img src="https://img.shields.io/github/stars/ykuwai/ms-word-mcp?style=flat" alt="GitHub stars"></a>
 </p>
 
-<div dir="rtl">
-
-<p align="center">
+<p align="center" dir="rtl">
   <strong>שליטה ב־Microsoft Word בזמן אמת ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->108<!--/tools--> כלים שעובד במסמך לצדכם.</strong>
 </p>
 
-<p align="center">
+<p align="center" dir="rtl">
   🧩 אחד משלושה פרויקטים אחים לאפליקציות של Office: <a href="https://github.com/ykuwai/ppt-mcp">PowerPoint</a> · <strong>Word</strong> · <a href="https://github.com/AlonSoko/ms-outlook-mcp">Outlook</a>
 </p>
 
 ---
-
-</div>
 
 > [!WARNING]
 > **לא מוצר של Microsoft.** הפרויקט ms-word-mcp הוא פרויקט עצמאי בקוד פתוח. הוא לא נוצר, לא מאושר, לא ממומן ולא נתמך על ידי Microsoft, ואין לו שום קשר ל־Microsoft. ‏Microsoft,‏ Word,‏ Microsoft 365 ו־Office הם סימנים מסחריים של קבוצת החברות של Microsoft, והם מופיעים כאן רק כדי לציין את התוכנה שהפרויקט עובד איתה.
