@@ -1,6 +1,8 @@
 """Build an offline bundle of the server for one platform.
 
-    python offline/build.py <win-x64|win-arm64|macos-arm64> [--src DIR] [--out DIR]
+    uv run --python 3.12 offline/build.py <win-x64|win-arm64|macos-arm64> [--src DIR] [--out DIR]
+
+(any Python 3.11 or later runs it; it reads pyproject.toml with tomllib).
 
 A bundle is a folder, packed as <name>-offline-<platform>.tar.gz, that holds a
 portable CPython 3.12 for that platform (the python-build-standalone build uv

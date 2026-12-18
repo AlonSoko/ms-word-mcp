@@ -17,7 +17,8 @@ lists every tool. check.command says how many there are.
 Install
 -------
 
-1. Extract the archive to a folder of your own, for example ~/Tools:
+1. Extract the archive into a folder of your own, for example ~/Tools. It
+   holds one folder, @NAME@-offline, so this makes ~/Tools/@NAME@-offline:
 
      mkdir -p ~/Tools && tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C ~/Tools
 

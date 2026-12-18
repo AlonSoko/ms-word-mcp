@@ -16,11 +16,15 @@ lists every tool. check.cmd says how many there are.
 Install
 -------
 
-1. Extract the archive to a folder of your own, for example
-   C:\Tools\@NAME@-offline. Any folder works; run-@NAME@.cmd finds the
-   rest from where it is.
+1. Extract the archive into a folder of your own, for example C:\Tools. It
+   holds one folder, @NAME@-offline, so this makes
+   C:\Tools\@NAME@-offline. In a Command Prompt, in the folder with the
+   archive:
 
+     mkdir C:\Tools
      tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C C:\Tools
+
+   Any folder works; run-@NAME@.cmd finds the rest from where it is.
 
 2. Run check.cmd. It checks Python, the server, its tools, the VBA bridge's
    template and the extensions, without Word and without a network, and ends
