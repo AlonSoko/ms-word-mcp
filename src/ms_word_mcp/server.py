@@ -27,7 +27,7 @@ except ModuleNotFoundError:
     from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
-from . import backend
+from . import __version__, backend
 from .backend import call_document
 from .tools._common import DESTRUCTIVE, READ_ONLY, annotations
 
@@ -314,7 +314,8 @@ mainly Latin document. East Asian layouts measure spacing in grid lines
 (`first_line_indent_chars`); both are there as well as points.
 """
 
-mcp = WordServer("ms_word_mcp", lifespan=app_lifespan, instructions=INSTRUCTIONS)
+mcp = WordServer("ms_word_mcp", version=__version__, lifespan=app_lifespan,
+                 instructions=INSTRUCTIONS)
 
 from .tools import (  # noqa: E402,F401 - mac registers the Mac halves
     checks, comments, content_controls, documents, edit, equations, fields, formatting, links,

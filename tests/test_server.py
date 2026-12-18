@@ -231,3 +231,17 @@ def test_the_list_shows_what_must_be_given_first():
     assert line.startswith("word_set_shape(shape,")
     line = next(l for l in server.catalog_lines().splitlines() if l.startswith("word_insert_shape("))
     assert line.startswith("word_insert_shape(index, width, height, kind,")
+
+
+def test_initialize_names_the_version():
+    """A client sees the package's version in the handshake, not an empty one."""
+    from mcp.client.client import Client
+
+    from ms_word_mcp import __version__
+
+    async def go():
+        async with Client(server.mcp) as client:
+            return client.server_info
+
+    info = asyncio.run(go())
+    assert info.name == "ms_word_mcp" and info.version == __version__ != ""
