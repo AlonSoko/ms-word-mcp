@@ -1,3 +1,3 @@
 """ms-word-mcp: an MCP server that drives a live Microsoft Word."""
 
-__version__ = "0.5.1"
+__version__ = "1.0.0"

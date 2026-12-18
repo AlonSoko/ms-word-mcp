@@ -291,8 +291,6 @@ Lo que no hace: un documento abierto mediante estas herramientas no recibe la Vi
 
 Para informar de una vulnerabilidad, consulta [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
 
-<a id="macos-support"></a>
-
 ## 🔒 Lo que mantiene 1.x
 
 Desde 1.0, esto sigue funcionando en todas las versiones 1.x:
@@ -305,6 +303,8 @@ Desde 1.0, esto sigue funcionando en todas las versiones 1.x:
 Lo que vaya a desaparecer se marca primero como obsoleto en su descripción y en las notas de la versión, sigue funcionando y no se elimina antes de 2.0.
 
 No se incluyen: la redacción de mensajes y avisos, las macros internas del puente VBA (el ajuste `WORD_VBA_BRIDGE` sí se incluye), las extensiones para complementos de terceros, que siguen al complemento, y lo que Word hace de forma distinta de una versión a otra.
+
+<a id="macos-support"></a>
 
 ## 🍎 Compatibilidad con macOS
 

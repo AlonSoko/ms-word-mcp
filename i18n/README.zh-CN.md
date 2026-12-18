@@ -291,8 +291,6 @@ uv sync
 
 报告漏洞请参阅 [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md)。
 
-<a id="macos-support"></a>
-
 ## 🔒 1.x 保持不变的内容
 
 从 1.0 起，以下内容在每个 1.x 版本中都保持可用：
@@ -305,6 +303,8 @@ uv sync
 要移除的内容会先在其说明和发布说明中标记为已弃用，并继续可用，最早在 2.0 才会移除。
 
 不在此范围内：消息和警告的措辞、VBA 桥中的宏（`WORD_VBA_BRIDGE` 设置本身在范围内）、面向第三方加载项的扩展（随加载项变化），以及 Word 本身在不同版本间的行为差异。
+
+<a id="macos-support"></a>
 
 ## 🍎 macOS 支持
 

@@ -291,8 +291,6 @@ O que ele não faz: um documento aberto por estas ferramentas não recebe o Modo
 
 Para relatar uma vulnerabilidade, veja [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
 
-<a id="macos-support"></a>
-
 ## 🔒 O que a 1.x mantém
 
 A partir da 1.0, isto continua funcionando em todas as versões 1.x:
@@ -305,6 +303,8 @@ A partir da 1.0, isto continua funcionando em todas as versões 1.x:
 O que for sair é primeiro marcado como obsoleto na descrição e nas notas da versão, continua funcionando e não é removido antes da 2.0.
 
 Não estão incluídos: o texto de mensagens e avisos, as macros internas da ponte VBA (a configuração `WORD_VBA_BRIDGE` em si está incluída), as extensões para suplementos de terceiros, que acompanham o suplemento, e o que o próprio Word faz de forma diferente de uma versão para outra.
+
+<a id="macos-support"></a>
 
 ## 🍎 Suporte ao macOS
 
