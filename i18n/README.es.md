@@ -22,7 +22,7 @@
 
 Un servidor MCP (Model Context Protocol) que da a los agentes de IA control sobre un Microsoft Word en ejecución, mediante COM en Windows y Apple Events en macOS. A diferencia de las bibliotecas que trabajan con archivos, como python-docx, trabaja en el Word que tienes abierto, y puedes seguir escribiendo mientras él escribe en otra parte del mismo documento.
 
-> **Estado:** versión inicial (0.x). Los nombres y argumentos de las herramientas aún pueden cambiar.
+> **Estado:** estable (1.x). Los nombres de las herramientas, sus argumentos y los ajustes siguen funcionando en todas las versiones 1.x. Consulta [Lo que mantiene 1.x](#-lo-que-mantiene-1x).
 
 ## 🎬 Demostración
 
@@ -292,6 +292,19 @@ Lo que no hace: un documento abierto mediante estas herramientas no recibe la Vi
 Para informar de una vulnerabilidad, consulta [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
 
 <a id="macos-support"></a>
+
+## 🔒 Lo que mantiene 1.x
+
+Desde 1.0, esto sigue funcionando en todas las versiones 1.x:
+
+- **Los nombres de las herramientas y sus argumentos.** Se añaden herramientas y argumentos opcionales nuevos; ninguno se renombra, se elimina ni pasa a ser obligatorio.
+- **Los campos de lo que devuelve una herramienta.** Pueden aparecer campos nuevos; los existentes conservan su nombre y su significado.
+- **El modo catálogo:** `word_describe`, `word_run` y `word_run_steps`, con `$prev` y `$N` en los pasos.
+- **Los ajustes** de [Configuración avanzada](#-configuración-avanzada), por nombre, valor y valor predeterminado.
+
+Lo que vaya a desaparecer se marca primero como obsoleto en su descripción y en las notas de la versión, sigue funcionando y no se elimina antes de 2.0.
+
+No se incluyen: la redacción de mensajes y avisos, las macros internas del puente VBA (el ajuste `WORD_VBA_BRIDGE` sí se incluye), las extensiones para complementos de terceros, que siguen al complemento, y lo que Word hace de forma distinta de una versión a otra.
 
 ## 🍎 Compatibilidad con macOS
 
