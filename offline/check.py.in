@@ -1,0 +1,79 @@
+"""Check the offline bundle: Python, the platform's bridge to Word, the
+server and its tools, the VBA bridge's template and the extensions. Run by
+check.cmd (Windows) or check.command (macOS). It needs neither Word nor a
+network, and does not start Word."""
+import asyncio
+import hashlib
+import os
+import sys
+import sysconfig
+
+problems = []
+
+
+def step(label, run):
+    try:
+        print(f"ok    {label}: {run()}")
+    except Exception as e:  # noqa: BLE001 - report every step, then fail once
+        problems.append(label)
+        print(f"FAIL  {label}: {type(e).__name__}: {e}")
+
+
+step("Python", lambda: f"{sys.version.split()[0]} ({sysconfig.get_platform()}) at {sys.executable}")
+if sys.platform == "win32":
+    step("pywin32", lambda: __import__("win32com.client").__name__ + " imports")
+else:
+    step("appscript", lambda: __import__("appscript").__name__ + " imports")
+    step("Quartz", lambda: __import__("Quartz").__name__ + " imports (page pictures)")
+
+import @MODULE@  # noqa: E402
+from @MODULE@ import server  # noqa: E402
+
+step("server", lambda: f"@NAME@ {@MODULE@.__version__}, "
+     f"{len([t for t in server.mcp.all_tools() if t.name not in server.CATALOG_TOOLS])} tools")
+step("tool list", lambda: "catalog mode (the default): "
+     + ", ".join(sorted(t.name for t in asyncio.run(server.mcp.list_tools())))
+     if server.CATALOG_MODE else "every tool listed (WORD_TOOL_MODE=full)")
+
+
+def template():
+    try:
+        from @MODULE@.backend import bridge
+    except ImportError:
+        return "none in this version"
+
+    base = os.path.join(os.path.dirname(bridge.TEMPLATE), "WordMcpBridge.bas")
+    want = open(bridge.TEMPLATE + ".source", encoding="ascii").read().split()[0]
+    have = hashlib.sha256(open(base, "rb").read()).hexdigest()
+    if want != have:
+        raise ValueError("the template was not built from this WordMcpBridge.bas")
+    state = "on" if bridge.enabled() else "off (WORD_VBA_BRIDGE=off)"
+    return f"{os.path.basename(bridge.TEMPLATE)}, version {bridge.VERSION}; {state}"
+
+
+step("VBA bridge", template)
+
+
+def extensions():
+    try:
+        from @MODULE@ import extensions as ext
+    except ImportError:
+        return "none in this version"
+    st = ext.STATE
+    if st.get("broken"):
+        raise ValueError("; ".join(f"{b['name']}: {b['why']}" for b in st["broken"]))
+    return f"on: {', '.join(st['enabled']) or 'none'} (WORD_EXTENSIONS={os.environ.get('WORD_EXTENSIONS', '')!r})"
+
+
+step("extensions", extensions)
+if os.path.isdir(os.path.join(os.path.dirname(@MODULE@.__file__), "extensions", "mendeley")):
+    def engine():
+        from py_mini_racer import MiniRacer
+
+        return f"V8 runs (1 + 1 = {MiniRacer().eval('1 + 1')})"
+
+    step("Mendeley's engine", engine)
+
+print()
+print("All good." if not problems else f"{len(problems)} problem(s): {', '.join(problems)}")
+sys.exit(1 if problems else 0)
