@@ -46,7 +46,12 @@ jobs:
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          case "$TAG" in v[0-9]*) ;; *) echo "::error::$TAG is not a version tag such as v1.2.3"; exit 1 ;; esac
+          # Release versions only: a pre-release (v1.2.0-rc1) would need its
+          # own handling of Latest and of the notes' range, which this has not.
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not a release tag such as v1.2.3 (pre-releases are not published by this workflow)."
+            exit 1
+          fi
           git fetch --quiet --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG" \
             || { echo "::error::There is no tag $TAG."; exit 1; }
           version=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)

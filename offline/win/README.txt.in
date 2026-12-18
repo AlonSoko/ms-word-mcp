@@ -21,7 +21,7 @@ Install
    C:\Tools\@NAME@-offline. In a Command Prompt, in the folder with the
    archive:
 
-     mkdir C:\Tools
+     if not exist C:\Tools mkdir C:\Tools
      tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C C:\Tools
 
    Any folder works; run-@NAME@.cmd finds the rest from where it is.

@@ -22,9 +22,10 @@ Install
 
      mkdir -p ~/Tools && tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C ~/Tools
 
-   run-@NAME@.sh finds the rest from where it is. If a browser downloaded
-   the archive and you unpacked it in Finder, macOS marks the files "from the
-   internet" and refuses to run the Python inside. Clear the mark once:
+   run-@NAME@.sh finds the rest from where it is. A browser marks what it
+   downloads as "from the internet", tar passes the mark on to every file it
+   extracts, and macOS then refuses to run the Python inside. Clear the mark
+   once:
 
      xattr -dr com.apple.quarantine ~/Tools/@NAME@-offline
 
