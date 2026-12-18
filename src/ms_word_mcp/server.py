@@ -314,8 +314,10 @@ mainly Latin document. East Asian layouts measure spacing in grid lines
 (`first_line_indent_chars`); both are there as well as points.
 """
 
-mcp = WordServer("ms_word_mcp", version=__version__, lifespan=app_lifespan,
-                 instructions=INSTRUCTIONS)
+mcp = WordServer("ms_word_mcp", lifespan=app_lifespan, instructions=INSTRUCTIONS)
+# The handshake's serverInfo.version. mcp 1.x's FastMCP takes no `version`
+# argument, so it is set where both lines keep it: on the low-level server.
+(getattr(mcp, "_lowlevel_server", None) or mcp._mcp_server).version = __version__
 
 from .tools import (  # noqa: E402,F401 - mac registers the Mac halves
     checks, comments, content_controls, documents, edit, equations, fields, formatting, links,

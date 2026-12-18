@@ -234,14 +234,11 @@ def test_the_list_shows_what_must_be_given_first():
 
 
 def test_initialize_names_the_version():
-    """A client sees the package's version in the handshake, not an empty one."""
-    from mcp.client.client import Client
-
+    """A client sees the package's version in the handshake, on mcp 1.x and 2.x alike."""
     from ms_word_mcp import __version__
 
-    async def go():
-        async with Client(server.mcp) as client:
-            return client.server_info
-
-    info = asyncio.run(go())
-    assert info.name == "ms_word_mcp" and info.version == __version__ != ""
+    lowlevel = getattr(server.mcp, "_lowlevel_server", None) or server.mcp._mcp_server
+    options = lowlevel.create_initialization_options()
+    assert options.server_name == "ms_word_mcp"
+    assert __version__
+    assert options.server_version == __version__
