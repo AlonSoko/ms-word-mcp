@@ -3,7 +3,7 @@
 They are kept by hand, and a change made in one language is easily left out
 of the others. What can be compared without reading the prose is pinned
 here: the language bar, the headings, the settings and tools they name, the
-links, and that the Hebrew one reads right to left. The tool count in each is
+links, and that the Hebrew and Arabic ones read right to left. The tool count in each is
 checked in test_server.py.
 """
 
@@ -21,10 +21,18 @@ READMES = {
     "en": "README.md",
     "ja": "i18n/README.ja.md",
     "zh-CN": "i18n/README.zh-CN.md",
+    "yue": "i18n/README.yue.md",
     "es": "i18n/README.es.md",
     "pt-BR": "i18n/README.pt-BR.md",
+    "fr": "i18n/README.fr.md",
+    "it": "i18n/README.it.md",
+    "de": "i18n/README.de.md",
+    "ru": "i18n/README.ru.md",
     "he": "i18n/README.he.md",
+    "ar": "i18n/README.ar.md",
 }
+# The ones that read right to left.
+RTL = ["he", "ar"]
 TRANSLATIONS = [lang for lang in READMES if lang != "en"]
 
 
@@ -111,22 +119,24 @@ def test_code_blocks_are_closed(lang):
     assert len(re.findall(r"^```", text(lang), re.MULTILINE)) % 2 == 0
 
 
-def test_the_hebrew_readme_reads_right_to_left():
-    body = text("he")
+@pytest.mark.parametrize("lang", RTL)
+def test_right_to_left_readmes_read_right_to_left(lang):
+    body = text(lang)
     assert body.count('<div dir="rtl">') == 1
     assert body.rstrip().endswith("</div>")
     # Markdown inside an HTML block needs a blank line on each side.
     assert '<div dir="rtl">\n\n' in body and "\n\n</div>" in body
 
 
-def test_hebrew_inline_code_that_starts_or_ends_with_punctuation_reads_left_to_right():
+@pytest.mark.parametrize("lang", RTL)
+def test_inline_code_that_starts_or_ends_with_punctuation_reads_left_to_right(lang):
     """In a right-to-left paragraph, punctuation at the edge of a code span
     takes the paragraph's direction: `{"tool": ...}` shows as `{ "tool"...`,
     and `"$prev.key"` as `prev.key$`. A left-to-right mark (U+200E) on each
     side keeps it in order: GitHub's file view drops markup such as
     <span dir="ltr"> and <bdi>. Code blocks need nothing: GitHub gives them
     dir="auto"."""
-    body = outside_code(text("he"))
+    body = outside_code(text(lang))
     for span in re.finditer(r"(?<![`\w])`([^`\n]+)`(?!`)", body):
         code = span.group(1)
         if code[0].isalnum() and code[-1].isalnum():
