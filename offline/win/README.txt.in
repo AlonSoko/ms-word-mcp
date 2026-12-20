@@ -1,0 +1,82 @@
+@NAME@ @VERSION@, offline bundle for Windows @ARCH@
+@RULE@
+
+An MCP server that works in Microsoft Word on this PC, in the document beside
+you, through Word's own automation (COM).
+
+Everything the server needs is in this folder: Python 3.12, its packages, the
+server with its VBA bridge template, and the engine the Mendeley extension
+renders with. Nothing is downloaded to install or run it.@ARCHNOTE@
+
+Catalog mode is the default: three tools are listed (word_describe, word_run,
+word_run_steps) and the rest are reached through them. WORD_TOOL_MODE=full
+lists every tool. check.cmd says how many there are.
+
+
+Install
+-------
+
+1. Extract the archive into a folder of your own, for example C:\Tools. It
+   holds one folder, @NAME@-offline, so this makes
+   C:\Tools\@NAME@-offline. In a Command Prompt, in the folder with the
+   archive:
+
+     if not exist C:\Tools mkdir C:\Tools
+     tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C C:\Tools
+
+   Any folder works; run-@NAME@.cmd finds the rest from where it is.
+
+2. Run check.cmd. It checks Python, the server, its tools, the VBA bridge's
+   template and the extensions, without Word and without a network, and ends
+   with "All good."
+
+3. Add the server to your MCP client.
+
+   Claude Code:
+
+     claude mcp add word -- cmd /c C:\Tools\@NAME@-offline\run-@NAME@.cmd
+
+   A client configured by JSON (mcp.json, claude_desktop_config.json):
+
+     {
+       "mcpServers": {
+         "word": {
+           "command": "cmd",
+           "args": ["/c", "C:\\Tools\\@NAME@-offline\\run-@NAME@.cmd"]
+         }
+       }
+     }
+
+4. Restart the client. The server starts Word when a tool needs it, or works
+   in the Word you have open.
+
+
+Settings
+--------
+
+Set them in the client's environment for the server (the "env" of its
+entry). README.md, beside this file, describes every one.
+
+  WORD_TOOL_MODE=full       list every tool instead of the catalog's three
+  WORD_VBA_BRIDGE=off       never load the VBA bridge
+  WORD_FOLLOW_EDITS=off     leave Word's window where it is after an edit
+  WORD_EXTENSIONS=mendeley  turn on the Mendeley extension (off by default)
+
+
+The VBA bridge
+--------------
+
+Some tools go through a small Word template that ships with the server
+(ms-word-mcp-bridge.dotm). The server loads it into Word as an add-in when a
+tool first needs it, and takes it out again when it stops; it runs only its
+own macros. If macros are blocked by policy, or WORD_VBA_BRIDGE=off, the tools
+work without it, more slowly.
+
+
+The Mendeley extension
+----------------------
+
+Off unless WORD_EXTENSIONS=mendeley. Its packages are in this bundle, but it
+fetches citeproc-js, the citation styles and locales it renders with, the
+first time it needs each one; offline, give it a style as a .csl file. See
+docs/EXTENSIONS.md in the repository.
