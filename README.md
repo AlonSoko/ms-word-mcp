@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>English (en)</strong> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ja.md">日本語 (ja)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.zh-CN.md">简体中文 (zh-CN)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.es.md">Español (es)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.pt-BR.md">Português (pt-BR)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.he.md">עברית (he)</a>
+  <strong>English (en)</strong> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ja.md">日本語 (ja)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.zh-CN.md">简体中文 (zh-CN)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.yue.md">粵語 (yue)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.es.md">Español (es)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.pt-BR.md">Português (pt-BR)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.fr.md">Français (fr)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.it.md">Italiano (it)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.de.md">Deutsch (de)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ru.md">Русский (ru)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.he.md">עברית (he)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ar.md">العربية (ar)</a>
 </p>
 
 <p align="center">
@@ -12,13 +12,21 @@
   <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
   <a href="https://pepy.tech/projects/ms-word-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-word-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
+  <a href="https://github.com/ykuwai/ms-word-mcp/stargazers"><img src="https://img.shields.io/github/stars/ykuwai/ms-word-mcp?style=flat" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
   <strong>Real-time Microsoft Word control on Windows and macOS —<br>an MCP server with <!--tools-->108<!--/tools--> tools that works in the document beside you.</strong>
 </p>
 
+<p align="center">
+  🧩 One of three sister projects for the Office apps: <a href="https://github.com/ykuwai/ppt-mcp">PowerPoint</a> · <strong>Word</strong> · <a href="https://github.com/AlonSoko/ms-outlook-mcp">Outlook</a>
+</p>
+
 ---
+
+> [!WARNING]
+> **Not a Microsoft product.** ms-word-mcp is an independent, open-source project. It is not made, endorsed, sponsored or supported by Microsoft, and it is not affiliated with Microsoft in any way. Microsoft, Word, Microsoft 365 and Office are trademarks of the Microsoft group of companies; they appear here only to name the software this project works with.
 
 An MCP (Model Context Protocol) server that gives AI agents control of a live Microsoft Word, over COM on Windows and Apple Events on macOS. Unlike file-based libraries such as python-docx, it works in the Word you have open, and you can keep typing while it writes elsewhere in the same document.
 
@@ -328,6 +336,18 @@ Smaller differences:
 - `word_get_page_image` has Word save a PDF next to the document for a moment. For a document never saved, the PDF goes in Word's own folder, and macOS may ask the same question.
 - Word for Mac makes a table only in the active document, so inserting a table brings its document forward for a moment and then gives the previously active one back.
 
+## 🧩 Sister Projects
+
+Word MCP is one of three sister projects that give AI agents the Office apps open on your own computer. They are built the same way: each drives the real app that is open on your desktop (over COM on Windows and Apple Events on macOS), works on both platforms, and lists its tools in catalog mode. Use them together for the whole Office suite:
+
+| Project | App | Install | Maintainer |
+|---|---|---|---|
+| [ppt-mcp](https://github.com/ykuwai/ppt-mcp) | PowerPoint | `uvx ppt-mcp` | [@ykuwai](https://github.com/ykuwai) |
+| **ms-word-mcp** (this project) | Word | `uvx ms-word-mcp` | [@ykuwai](https://github.com/ykuwai) |
+| [ms-outlook-mcp](https://github.com/AlonSoko/ms-outlook-mcp) | Outlook | `uvx ms-outlook-mcp` | [@AlonSoko](https://github.com/AlonSoko) |
+
+For example, one agent can read the figures from a Word report, build slides from them in PowerPoint, and leave a draft in Outlook with the deck attached.
+
 ## 🤝 Contributing
 
 Pull requests are welcome. Base them on `develop`, one topic each, with tests.
@@ -347,6 +367,7 @@ MIT
 
 ## 🙏 Credits
 
+- [@AlonSoko](https://github.com/AlonSoko) — a major contributor, with dozens of pull requests
 - [ppt-mcp](https://github.com/ykuwai/ppt-mcp) — the design this server is built on
 - [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) — MCP server framework
 - [pywin32](https://github.com/mhammond/pywin32) — Windows COM automation

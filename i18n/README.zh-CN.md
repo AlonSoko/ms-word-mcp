@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/README.md">English (en)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ja.md">日本語 (ja)</a> · <strong>简体中文 (zh-CN)</strong> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.es.md">Español (es)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.pt-BR.md">Português (pt-BR)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.he.md">עברית (he)</a>
+  <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/README.md">English (en)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ja.md">日本語 (ja)</a> · <strong>简体中文 (zh-CN)</strong> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.yue.md">粵語 (yue)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.es.md">Español (es)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.pt-BR.md">Português (pt-BR)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.fr.md">Français (fr)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.it.md">Italiano (it)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.de.md">Deutsch (de)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ru.md">Русский (ru)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.he.md">עברית (he)</a> · <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/i18n/README.ar.md">العربية (ar)</a>
 </p>
 
 <p align="center">
@@ -12,13 +12,21 @@
   <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
   <a href="https://pepy.tech/projects/ms-word-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-word-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
+  <a href="https://github.com/ykuwai/ms-word-mcp/stargazers"><img src="https://img.shields.io/github/stars/ykuwai/ms-word-mcp?style=flat" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
   <strong>在 Windows 和 macOS 上实时控制 Microsoft Word —<br>提供 <!--tools-->108<!--/tools--> 个工具的 MCP 服务器，就在你身边的文档里工作。</strong>
 </p>
 
+<p align="center">
+  🧩 面向 Office 应用的三个姊妹项目之一： <a href="https://github.com/ykuwai/ppt-mcp">PowerPoint</a> · <strong>Word</strong> · <a href="https://github.com/AlonSoko/ms-outlook-mcp">Outlook</a>
+</p>
+
 ---
+
+> [!WARNING]
+> **这不是 Microsoft 的产品。** ms-word-mcp 是一个独立的开源项目，并非由 Microsoft 开发、认可、赞助或支持，与 Microsoft 没有任何关联。Microsoft、Word、Microsoft 365 和 Office 是 Microsoft 集团的商标，此处仅用于说明本项目所配合的软件。
 
 这是一个 MCP（Model Context Protocol）服务器，让 AI 智能体能够控制正在运行的 Microsoft Word：在 Windows 上通过 COM，在 macOS 上通过 Apple Events。与 python-docx 这类基于文件的库不同，它直接在你打开的 Word 中工作；它在文档的别处写入时，你可以在同一个文档里继续打字。
 
@@ -332,6 +340,18 @@ uv sync
 - `word_get_page_image` 会让 Word 在文档旁边短暂保存一个 PDF。对于从未保存过的文档，PDF 放在 Word 自己的文件夹中，macOS 可能会问同样的问题。
 - Mac 版 Word 只能在活动文档中创建表格，所以插入表格时会把该文档短暂切到前台，之后再把原来的活动文档切回来。
 
+## 🧩 姊妹项目
+
+Word MCP 是三个姊妹项目之一，它们让 AI 智能体使用你电脑上打开的 Office 应用。三者的做法相同：操作你桌面上打开的真实应用（Windows 上通过 COM，macOS 上通过 Apple Events），两个平台都能用，并以目录模式列出工具。把它们一起用，就能覆盖整个 Office 套件：
+
+| 项目 | 应用 | 安装 | 维护者 |
+|---|---|---|---|
+| [ppt-mcp](https://github.com/ykuwai/ppt-mcp) | PowerPoint | `uvx ppt-mcp` | [@ykuwai](https://github.com/ykuwai) |
+| **ms-word-mcp** （本项目） | Word | `uvx ms-word-mcp` | [@ykuwai](https://github.com/ykuwai) |
+| [ms-outlook-mcp](https://github.com/AlonSoko/ms-outlook-mcp) | Outlook | `uvx ms-outlook-mcp` | [@AlonSoko](https://github.com/AlonSoko) |
+
+例如，一个智能体可以从 Word 报告中读出数字，在 PowerPoint 里做成幻灯片，再在 Outlook 里留下一封附上这份幻灯片的草稿。
+
 ## 🤝 参与贡献
 
 欢迎提交拉取请求。请基于 `develop` 分支，每个请求只涉及一个主题，并附带测试。
@@ -351,6 +371,7 @@ MIT
 
 ## 🙏 致谢
 
+- [@AlonSoko](https://github.com/AlonSoko) — 主要贡献者，提交了数十个拉取请求
 - [ppt-mcp](https://github.com/ykuwai/ppt-mcp) — 本服务器所依据的设计
 - [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) — MCP 服务器框架
 - [pywin32](https://github.com/mhammond/pywin32) — Windows COM 自动化
