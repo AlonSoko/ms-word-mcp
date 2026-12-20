@@ -25,9 +25,6 @@
 
 ---
 
-> [!WARNING]
-> **ليس منتجًا من Microsoft.** مشروع ms-word-mcp مشروع مستقل مفتوح المصدر. لم تصنعه Microsoft ولا تعتمده ولا ترعاه ولا تدعمه، ولا تربطه بها أي صلة على الإطلاق. ‏Microsoft،‏ Word،‏ Microsoft 365 وOffice علامات تجارية لمجموعة شركات Microsoft، وهي تظهر هنا فقط لتسمية البرامج التي يعمل معها هذا المشروع.
-
 <div dir="rtl">
 
 خادم MCP (Model Context Protocol) يمنح وكلاء الذكاء الاصطناعي التحكم في Microsoft Word المفتوح لديكم، عبر COM على Windows وعبر Apple Events على macOS. وعلى خلاف المكتبات التي تعمل على الملفات مثل python-docx، يعمل الخادم في Word المفتوح أمامكم، ويمكنكم مواصلة الكتابة بينما يكتب هو في موضع آخر من المستند نفسه.
@@ -251,5 +248,7 @@ MIT
 - [pywin32](https://github.com/mhammond/pywin32) — أتمتة COM على Windows
 - [appscript](https://github.com/hhas/appscript) — جسر Apple Events على macOS
 - [Model Context Protocol](https://modelcontextprotocol.io/) — من Anthropic
+
+<sub>ليس منتجًا من Microsoft. ‏Microsoft،‏ Word،‏ Microsoft 365 وOffice علامات تجارية لمجموعة شركات Microsoft، وهي تظهر هنا فقط لتسمية البرامج التي يعمل معها هذا المشروع.</sub>
 
 </div>

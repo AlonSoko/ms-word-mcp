@@ -25,9 +25,6 @@
 
 ---
 
-> [!WARNING]
-> **Microsoft の製品ではありません。** ms-word-mcp は独立したオープンソースのプロジェクトです。Microsoft が作成、推奨、後援、サポートするものではなく、Microsoft とは一切関係がありません。Microsoft、Word、Microsoft 365、Office は Microsoft グループの商標で、このプロジェクトが連携するソフトウェアを示すためだけに記載しています。
-
 AI エージェントが、起動中の Microsoft Word を操作できるようにする MCP（Model Context Protocol）サーバーです。Windows では COM、macOS では Apple Events を使います。python-docx のようにファイルを書き換えるライブラリとは違い、開いている Word の中で動くので、AI が別の場所を書いている間も同じ文書で入力を続けられます。
 
 > **状況:** 安定版（1.x）です。ツール名、引数、設定は 1.x のあいだ変わりません。[1.x で保つもの](#-1x-で保つもの) を参照してください。
@@ -249,3 +246,5 @@ MIT
 - [pywin32](https://github.com/mhammond/pywin32) — Windows の COM 操作
 - [appscript](https://github.com/hhas/appscript) — macOS の Apple Event ブリッジ
 - [Model Context Protocol](https://modelcontextprotocol.io/) — Anthropic による
+
+<sub>Microsoft の製品ではありません。Microsoft、Word、Microsoft 365、Office は Microsoft グループの商標で、このプロジェクトが連携するソフトウェアを示すためだけに記載しています。</sub>

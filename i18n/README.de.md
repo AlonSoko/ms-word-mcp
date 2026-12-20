@@ -25,9 +25,6 @@
 
 ---
 
-> [!WARNING]
-> **Kein Microsoft-Produkt.** ms-word-mcp ist ein unabhängiges Open-Source-Projekt. Es wird nicht von Microsoft entwickelt, empfohlen, gesponsert oder unterstützt und steht in keinerlei Verbindung zu Microsoft. Microsoft, Word, Microsoft 365 und Office sind Marken der Microsoft-Unternehmensgruppe; sie werden hier nur genannt, um die Software zu bezeichnen, mit der dieses Projekt arbeitet.
-
 Ein MCP-Server (Model Context Protocol), der KI-Agenten ein laufendes Microsoft Word steuern lässt, über COM unter Windows und Apple Events unter macOS. Anders als dateibasierte Bibliotheken wie python-docx arbeitet er in dem Word, das Sie geöffnet haben, und Sie können weitertippen, während er an anderer Stelle im selben Dokument schreibt.
 
 > **Status:** stabil (1.x). Tool-Namen, Argumente und Einstellungen funktionieren in jedem 1.x-Release weiter. Siehe [Was 1.x beibehält](#-was-1x-beibehält).
@@ -249,3 +246,5 @@ MIT
 - [pywin32](https://github.com/mhammond/pywin32) – COM-Automatisierung unter Windows
 - [appscript](https://github.com/hhas/appscript) – Apple-Event-Brücke für macOS
 - [Model Context Protocol](https://modelcontextprotocol.io/) – von Anthropic
+
+<sub>Kein Microsoft-Produkt. Microsoft, Word, Microsoft 365 und Office sind Marken der Microsoft-Unternehmensgruppe; sie werden hier nur genannt, um die Software zu bezeichnen, mit der dieses Projekt arbeitet.</sub>
