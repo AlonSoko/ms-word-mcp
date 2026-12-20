@@ -45,7 +45,7 @@ https://github.com/user-attachments/assets/74cf44dc-807b-4fd1-9a39-36a8a9e1b414
 - **Jedes Schriftsystem** – Lateinischer, ostasiatischer (Chinesisch, Japanisch, Koreanisch) und komplexer Text (Arabisch, Hebräisch …) haben jeweils eine eigene Schriftart; Rasterabstände, Ruby, Betonungszeichen, vertikaler Text und Nummerierung in voller Breite sind eingebaut
 - **Formatvorlagen zuerst** – Jede Zeichen- und Absatzeigenschaft lässt sich auf einer Formatvorlage ebenso wie direkt am Text setzen, sodass das Aussehen eines Dokuments nur einmal festgelegt wird
 - **Formeln** – Aus LaTeX oder UnicodeMath, gebaut vom Formel-Editor von Word selbst und am rechten Rand mit (1), (2) … nummeriert, durch Felder, die sich selbst neu nummerieren
-- **Sieht die Seite** – `word_get_page_image` gibt dem Modell ein Bild einer Seite, wie Word sie setzt, ohne Ihren Bildschirm aufzunehmen
+- **Sieht die Seite** — Das Modell kann ein Bild der Seite ansehen, wie Word sie setzt, ohne Ihren Bildschirm aufzunehmen
 - **Standardmäßig sicher** – Makros bleiben aus, während ein Dokument geöffnet wird, und Felder, die über das Dokument hinausgreifen, werden abgelehnt, sofern Sie sie nicht erlauben
 - **Windows und macOS** – Dieselben Tools, Argumente und Antworten; wo Word für Mac etwas nicht kann, sagt das Tool es
 
@@ -170,67 +170,19 @@ Beschreiben Sie einfach in normaler Sprache, was Sie möchten – ohne Code.
 | **Bilder und Formen** | `jede Abbildung beschriften` · `Text darum herum fließen lassen` · `hinter den Text` | Fügt Beschriftungen und Querverweise hinzu oder lässt Bilder und Formen frei schweben |
 | **Prüfen** | `prüf, wie jede Seite aussieht` | Lässt das Modell die Seitenbilder ansehen und das Layout korrigieren |
 
-## 🔍 Funktionen im Detail
-
-### 🎯 Das Zieldokument wählen
-
-`word_activate_document` wählt das Dokument, mit dem jeder spätere Aufruf arbeitet, egal welches Fenster vorne liegt. Die Wahl ist ein einziger Wert für den ganzen Server, und ein Client wie Claude Desktop leitet jede Unterhaltung über einen Server. Geben Sie daher bei jedem Aufruf `document` an, wenn mehrere Unterhaltungen gleichzeitig arbeiten. Es gilt nur für diesen Aufruf und nimmt einen vollständigen Pfad oder einen Dateinamen entgegen. Ein Dokument, das nicht geöffnet ist, ist ein Fehler, nie ein Rückfall auf ein anderes.
-
-### ✍️ Arbeiten neben Ihnen
-
-Schreibvorgänge laufen über Bereiche, sodass Ihr Cursor und Ihre Auswahl bleiben, wo sie sind. Jeder Schreibvorgang scrollt das Fenster des Dokuments zu dem, was er geändert hat; mit einem zweiten Fenster auf dem Dokument (Ansicht > Neues Fenster) folgt das zuletzt geöffnete, und das erste bleibt, wo Sie gerade sind. Damit sich kein Fenster bewegt, bitten Sie den Assistenten, Änderungen nicht mehr zu folgen (er ruft `word_follow_edits` auf), jederzeit in einer Unterhaltung; `WORD_FOLLOW_EDITS=off` startet den Server so. Unter Windows on ARM (Word läuft als x64 in Emulation) wurde beobachtet, dass Word nach solchem Scrollen in einem Dokument mit Abschnittsumbrüchen ab und zu in seinem eigenen Layoutcode abstürzt (#44); auf einem x64-PC trat das in 18 Durchläufen derselben Schritte nicht auf. Wenn Word bei Ihnen so abstürzt, schalten Sie das Folgen aus.
-
-Unter Windows ist jeder Tool-Aufruf ein einziger Rückgängig-Schritt in Word, wenn das Dokument das aktive ist; andernfalls sagt das Ergebnis es unter `undo`.
-
-### ✅ Antworten, auf die Sie sich verlassen können
-
-Jeder Schreibvorgang liest zurück, was Word jetzt enthält. Ein Ergebnis mit `warnings` wurde nur teilweise übernommen, und die Warnungen sagen, was nicht. Ein Ergebnis mit `error` hat nichts geändert, sofern es nichts anderes sagt.
-
-Jedes Member und jede Konstante ist mit der Dokumentation von Microsoft abgeglichen ([docs/reference](https://github.com/ykuwai/ms-word-mcp/tree/main/docs/reference)), und was die Dokumentation offenlässt, wurde an einem echten Word gemessen ([docs/PROBES.md](https://github.com/ykuwai/ms-word-mcp/blob/main/docs/PROBES.md)).
-
-### 🌏 Jedes Schriftsystem
-
-- **Drei Schriftarten für jeden Text** – Lateinisch, Ostasiatisch und komplexe Schrift werden getrennt festgelegt
-- **Ostasiatischer Satz** – Abstände in Rasterzeilen, Einzüge in Zeichenbreiten, Zeilenumbruchregeln, hängende Interpunktion, Betonungszeichen, vertikaler Text, Tate-chu-yoko (Zahlen quer im vertikalen Text, `horizontal_in_vertical` von `word_format_text`) und Ruby (Furigana) mit `word_add_ruby`, das sich mit `word_remove_ruby` wieder entfernen lässt
-- **Listennummerierung** – Ziffern in voller Breite, ①, 一, ア, 가, א, α, а und mehr
-
-### 🎨 Formatvorlagen
-
-`word_set_style` legt jede Zeichen- und Absatzeigenschaft auf einer Formatvorlage fest; `word_format_text` und `word_set_paragraph_format` nehmen dieselben Eigenschaften für die Ausnahmen entgegen. Die englischen Namen der integrierten Formatvorlagen ("Normal", "Heading 1", "TOC 1" …) funktionieren in Word in jeder Sprache.
-
-Text von rechts nach links (Hebräisch, Arabisch): `direction: "right_to_left"` auf Absätzen oder auf einer Formatvorlage. Word behält die Ausrichtung eines Absatzes am Anfang oder Ende bei, wenn sich seine Richtung ändert. Geben Sie daher `alignment` im selben Aufruf an, um die Seite zu wählen; das Ergebnis sagt, wenn die Seite gewechselt hat. Die neue Richtung einer Formatvorlage erreicht die Absätze, die nur diese Formatvorlage haben (Word lässt sie, wie sie waren, und schreibt die alte Richtung in jeden; der Server gibt ihnen die neue). Ihre Sprache wird mit `word_set_language` markiert, das für Hebräisch und Arabisch die Sprache für komplexe Schrift in Word setzt; eine Formatvorlage kann keine haben. Ein Absatz, der mit einer Zahl beginnt, kann das Leerzeichen danach verlieren: Ein Rechts-nach-links-Zeichen (U+200F) am Anfang des Textes erhält es.
-
-### 🧮 Formeln
-
-`word_insert_equation` nimmt LaTeX oder UnicodeMath entgegen und lässt den Formel-Editor von Word selbst die Formel bauen. Mit `numbered` steht die Nummer am rechten Rand und ist ein Feld, sodass das Einfügen einer Formel die übrigen neu nummeriert. `word_insert_inline_equation` setzt eine Formel zwischen die Wörter eines Absatzes, an den Anfang oder das Ende seines Textes oder anstelle eines Platzhalters; `word_get_equation` und `word_set_equation` erreichen sie über ihre Position im Absatz (`nth`). Mit `chapter` zählen nummerierte Formeln und Beschriftungen (`word_insert_caption`) innerhalb jedes Kapitels, (2.1) und Abbildung 2.1, wobei die Kapitelnummer von der nummerierten Überschrift davor übernommen wird.
-
-### 🗂️ Inhaltssteuerelemente
-
-`word_list_content_controls`, `word_insert_content_control`, `word_set_content_control` und `word_delete_content_control` lesen und schreiben die markierten Felder, die Vorlagen, Formulare und Add-ins in einem Dokument ablegen: ihren Text, ihr Tag, ihren Titel und ihre Sperren. Ein Tag mit Zehntausenden von Zeichen, wie Add-ins ihre Daten darin ablegen, wird vollständig übertragen. `word_insert_content_control` mit `around` macht Text, der schon im Dokument steht, samt Formatierung zum Inhalt eines Steuerelements. Auf dem Mac laufen sie über die [VBA-Brücke](#die-vba-brücke), da die Skriptschnittstelle von Word für Mac keine Inhaltssteuerelemente kennt.
-
-`word_unlink_fields` wandelt Felder in den Text um, den sie anzeigen, mit seiner Formatierung: die eines Typs (`kind`) oder deren Code einen Text enthält (`contains`), im Haupttext, in den Fußnoten und in den Endnoten.
-
-### 🖼️ Formen und frei schwebende Bilder
-
-`word_insert_shape`, `word_insert_text_box`, `word_insert_line` und `word_insert_floating_picture` fügen Objekte mit Textumbruch, Position, Ebenenreihenfolge, Füllung, Linie und Text ein. `word_set_shape` ändert sie nachträglich, schneidet Bilder zu und blendet sie ab, wandelt ein Bild zwischen frei schwebend und mit Text in Zeile um und verankert eine Form an einem anderen Absatz (`anchor_to`). Mit `header_footer` landen sie stattdessen in einer Kopf- oder Fußzeile, etwa als Logo oder Linie auf jeder Seite (auf dem Mac läuft ein frei schwebendes Bild dort über die [VBA-Brücke](#die-vba-brücke)).
-
-### 📄 Eine Seite sehen
-
-`word_get_page_image` gibt eine Seite so zurück, wie Word sie setzt, damit das Modell ein Layout prüfen kann, das das Zurücklesen des Textes nicht zeigen kann. Unter Windows kommt die Seite direkt aus Word. Unter macOS speichert Word kurz ein PDF, und die Seite wird daraus gezeichnet. Keines von beiden nimmt den Bildschirm auf.
-
 ## ⚙️ Erweiterte Konfiguration
+
+Sie werden im `env` des Servers gesetzt.
 
 | Variable | Standard | Wirkung |
 |---|---|---|
-| `WORD_TOOL_MODE` | `catalog` | `catalog` listet drei Tools auf, über die die übrigen erreichbar sind; `full` listet jedes Tool auf. |
-| `WORD_FOLLOW_EDITS` | `on` | Scrollt das Fenster des Dokuments zu jeder Änderung. `word_follow_edits` schaltet das ein oder aus, während der Server läuft. |
-| `WORD_ALLOW_ACTIVE_FIELDS` | `off` | Erlaubt Felder, die über das Dokument hinausgreifen: INCLUDETEXT, INCLUDEPICTURE, INCLUDE, LINK, IMPORT, RD, EMBED, DATABASE, DDE, DDEAUTO, MACROBUTTON, PRINT, ASK, FILLIN. Aus: `word_insert_field` lehnt sie ab, und `word_update_fields` lässt die, die schon in einem Dokument stehen, unverändert. An: Word kann anhalten und Sie in einem eigenen Dialog danach fragen, und das Tool wartet, bis Sie antworten. |
-| `WORD_ALLOW_NETWORK_PATHS` | `off` | Erlaubt Dateien mit einem Netzwerkpfad (`\\server\share\...`). Aus: Sie werden abgelehnt, denn Speichern dorthin sendet das Dokument an diesen Server, und schon die Prüfung, ob die Datei existiert, verbindet sich mit Ihren Anmeldedaten dorthin. |
-| `WORD_VBA_BRIDGE` | `on` | Lädt die VBA-Brücke des Servers in Word: ein paar Makros, die Absätze lesen und Suchen und Ersetzen in einem Aufruf erledigen und auf dem Mac Kommentaren ihre Antworten und ihren Erledigt-Status geben. Aus: Alles wird wie bisher gelesen, nur langsamer, und auf dem Mac wird das Beantworten oder Erledigen eines Kommentars abgelehnt. Siehe [Die VBA-Brücke](#die-vba-brücke). |
-| `WORD_EXTENSIONS` | aus | Lädt Erweiterungen für Word-Add-ins von Drittanbietern, nach Namen (`mendeley`), durch Kommas getrennt, oder `all`. Standardmäßig aus. Siehe [docs/EXTENSIONS.md](../docs/EXTENSIONS.md). |
-| `WORD_MAC_FILES_DIR` | der Ordner des Dokuments | macOS: wohin Word kurzzeitig das PDF schreibt, aus dem ein Seitenbild gezeichnet wird. Standardmäßig der Ordner des Dokuments selbst oder, bei einem nie gespeicherten Dokument, der eigene Ordner von Word. |
-
-Setzen Sie sie im `env` des Servers:
+| `WORD_TOOL_MODE` | `catalog` | `catalog` listet drei Werkzeuge (`word_describe`, `word_run`, `word_run_steps`), die alle anderen erreichen, und spart so einen großen Teil des Kontextfensters. `full` listet jedes Werkzeug unter seinem eigenen Namen, für Clients, die Werkzeuge einzeln freigeben oder sperren |
+| `WORD_FOLLOW_EDITS` | `on` | `off` lässt das Fenster, wo Sie es hingestellt haben, während das Modell schreibt. Sie können den Assistenten auch jederzeit bitten, den Änderungen nicht mehr zu folgen |
+| `WORD_ALLOW_ACTIVE_FIELDS` | `off` | `on` erlaubt Felder, die über das Dokument hinausreichen, etwa INCLUDETEXT, LINK und DDE |
+| `WORD_ALLOW_NETWORK_PATHS` | `off` | `on` erlaubt Dateien auf Netzwerkpfaden |
+| `WORD_VBA_BRIDGE` | `on` | Lädt ein paar eigene Makros des Servers in Word. Sie lesen und ersetzen Text viel schneller und erreichen unter macOS, was die Skripte von Word für Mac nicht erreichen. `off` lässt sie weg |
+| `WORD_EXTENSIONS` | aus | Lädt Unterstützung für Word-Add-ins von Drittanbietern nach Namen (`mendeley`) oder `all`. Siehe [EXTENSIONS.md](https://github.com/ykuwai/ms-word-mcp/blob/main/docs/EXTENSIONS.md) |
+| `WORD_MAC_FILES_DIR` | der Ordner des Dokuments | Unter macOS der Ort, an dem Word kurz das PDF schreibt, aus dem das Bild einer Seite entsteht |
 
 ```json
 {
@@ -244,97 +196,21 @@ Setzen Sie sie im `env` des Servers:
 }
 ```
 
-### Die Tool-Liste: Katalogmodus
-
-Ein Client sendet mit jeder Anfrage die Beschreibung jedes Tools, das er auflistet, und die Beschreibungen dieser Tools ergeben zusammen etwa 180.000 Zeichen. Standardmäßig listet der Server stattdessen drei Tools auf, etwa 2.500 Zeichen, über die das Modell alle anderen erreicht:
-
-| Tool | Wirkung |
-|---|---|
-| `word_describe` | Ohne Namen die Liste aller Tools, eine Zeile pro Tool. Mit Namen deren vollständige Beschreibung und Argumente. |
-| `word_run` | Führt ein Tool aus: `{"tool": "word_insert_paragraphs", "params": {...}}`. |
-| `word_run_steps` | Führt mehrere nacheinander in einem Aufruf aus. Ein Schritt kann verwenden, was ein früherer geantwortet hat: `"$prev.key"` ist der `key` des vorigen Schritts, `"$2.inserted.0.index"` der des zweiten. Der erste Schritt, der fehlschlägt, beendet den Lauf und sagt, warum. |
-
-Die Tools selbst sind dieselben. Was der Katalogmodus aufgibt, ist die Steuerung pro Tool im Client: Ein Tool per Name freizugeben oder zu sperren, gilt für die drei Tools oben statt für jedes einzelne. Ein Client, der darauf angewiesen ist, setzt `WORD_TOOL_MODE=full`.
-
-### Wenn Word beschäftigt ist
-
-Aufrufe erreichen Word einer nach dem anderen, in der Reihenfolge, in der sie angefordert wurden. Wenn in Word ein Dialog oder Menü offen ist, wartet ein Aufruf bis zu 15 Sekunden, bis es sich schließt, und antwortet dann, dass Word beschäftigt ist. Ein Aufruf, der nach 45 Sekunden unter Windows oder 69 unter macOS noch läuft, wird aufgegeben, und der Server macht mit dem nächsten weiter. Tools, die länger brauchen können, etwa ein großes Suchen und Ersetzen, hören rechtzeitig auf und antworten `complete: false` mit einer Warnung, damit sie erneut aufgerufen werden können.
-
-Wenn Word nicht läuft, starten `word_create_document` und `word_open_document` es; andere Tools antworten, dass es nicht läuft.
-
-### Die VBA-Brücke
-
-Einen Absatz über COM oder Apple Events zu lesen, fragt Word für jede Eigenschaft einzeln ab, und 200 Absätze dauerten 8 bis 27 Sekunden. Der Server liefert eine Word-Vorlage mit, `ms-word-mcp-bridge.dotm`, deren Makros sie innerhalb von Word in einem Aufruf lesen. Die Makros sind der Quellcode in [`WordMcpBridge.bas`](../src/ms_word_mcp/backend/vba/WordMcpBridge.bas), und ein Test prüft, dass die Vorlage daraus gebaut wurde.
-
-| `word_get_paragraphs`, 200 Absätze | Ohne die Brücke | Mit ihr |
-|---|---|---|
-| Windows | 8,1 s; 11,7 s mit `detail` | 0,28 s; 0,30 s mit `detail` |
-| macOS | 6,9 s; 26,9 s mit `detail` | 0,45 s; 0,53 s mit `detail` |
-
-`word_find_replace` läuft ebenfalls darüber: 3.000 Treffer werden in einem Aufruf ersetzt, in 2,4 s unter Windows und 7,4 s unter macOS, wo ein Aufruf früher 740 bzw. 1.249 davon schaffte. Unter macOS bringt sie außerdem Platzhaltersuchen, und die ganze Ersetzung wird ein einziger Rückgängig-Schritt.
-
-Die Antworten sind dieselben, und auf dem Mac liefert `detail` jetzt dasselbe wie unter Windows (der Fettdruck eines gemischten Absatzes liest sich als gemischt, Design- und automatische Farben als keine). Auf dem Mac erreicht die Brücke außerdem, was der Skriptschnittstelle von Word für Mac fehlt: Antworten und Erledigt-Status von Kommentaren, das Hinzufügen von Tabellenspalten, das Erstellen einer Formatvorlage, Absatzrichtung und Tabstopps, eine Schriftgröße für komplexe Schrift und eine Unterstreichungsfarbe sowie den Alternativtext und die vertikale Verankerung einer Form.
-
-Der erste Aufruf, der die Vorlage braucht, macht sie zu einer globalen Vorlage des Word, mit dem der Server spricht, und der Server nimmt sie wieder heraus, wenn er stoppt, sodass Ihr Word so bleibt, wie es war. Unter Windows wird sie mit `AddIns.Add` aus dem Paket hinzugefügt. Die Skriptschnittstelle von Word für Mac kann keine hinzufügen. Daher wird die Vorlage in den eigenen Ordner von Word kopiert und kurz geöffnet (was ein neues Dokument daraus erstellt), und das Makro dieses Dokuments fügt die Vorlage hinzu und wird geschlossen. Wenn die Brücke nicht verwendet werden kann, etwa weil Makros per Richtlinie ausgeschaltet sind, lesen die Tools wie bisher, und `word_get_app_info` sagt in `vba_bridge`, warum; `vba_bridge_version` gibt die Version der Vorlage an.
-
-Unter macOS 14 und neuer braucht das Schreiben in den Ordner einer anderen App die Erlaubnis des Benutzers: Die App, unter der der Server läuft (ein Terminal für Claude Code, Claude selbst für die Claude-Desktop-App), braucht Festplattenvollzugriff (Systemeinstellungen > Datenschutz & Sicherheit > Festplattenvollzugriff) und danach einen Neustart. Ohne ihn lässt sich die Brücke nicht laden, und `vba_bridge` sagt das und nennt die App.
-
 ### 🔒 Sicherheit
 
-Der Server läuft auf Ihrem Computer mit Ihren Berechtigungen und spricht über stdio mit einem einzigen lokalen Client; er öffnet keinen Port und stellt von sich aus keine Netzwerkanfragen.
-
-Eine KI, die diese Tools nutzt, kann jedes in Word geöffnete Dokument lesen und ändern, jede Datei öffnen, die Word öffnen kann, und Dateien überall dort speichern oder einbetten, wo Ihr Konto schreiben oder lesen kann. Text in einem Dokument, einer Webseite oder der Antwort eines anderen Tools kann versuchen, die KI zu lenken. Prüfen Sie also, was sie mit Dokumenten macht, die Sie von anderen erhalten haben, und geben Sie ihre Tool-Aufrufe dort einzeln frei, wo es darauf ankommt.
-
-Was der Server dagegen tut:
-
-- Makros sind deaktiviert, während er ein Dokument öffnet oder eines aus einer Vorlage erstellt. Word würde sie sonst ausführen. Das Dokument bleibt mit ausgeschalteten Makros geöffnet.
-- Die einzigen Makros, die er ausführt, sind seine eigenen, aus der Brückenvorlage im Paket, und sie tun nur, was die Tools verlangen: Absätze lesen, suchen und ersetzen, mit Kommentaren arbeiten und auf dem Mac die Formatierung setzen, die seine Skriptschnittstelle nicht erreicht. `WORD_VBA_BRIDGE=off` lässt sie weg.
-- Felder, die über das Dokument hinausgreifen, werden abgelehnt und unverändert gelassen, sofern Sie nicht `WORD_ALLOW_ACTIVE_FIELDS` setzen.
-- Netzwerkpfade werden abgelehnt, sofern Sie nicht `WORD_ALLOW_NETWORK_PATHS` setzen.
-- Ein neuer Link führt zu http, https, mailto oder tel oder zu einem Pfad relativ zum Dokument. Ein Link, den das Dokument schon hat, bleibt, wie er ist.
-
-Was er nicht tut: Ein Dokument, das über diese Tools geöffnet wird, bekommt nicht die Geschützte Ansicht von Word. Öffnen Sie also nur Dokumente, die Sie auch selbst öffnen würden.
-
-Wie Sie eine Sicherheitslücke melden, steht in [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
+Der Server läuft auf Ihrem Computer mit Ihren Rechten. Er öffnet keinen Port und stellt von sich aus keine Netzwerkanfragen. Eine KI, die ihn nutzt, kann jedes in Word geöffnete Dokument lesen und ändern, und Text in einem Dokument kann versuchen, sie zu lenken, prüfen Sie also, was sie mit Dokumenten von anderen macht. Makros bleiben aus, während ein Dokument geöffnet wird, der Server führt nur seine eigenen Makros aus, und Felder und Netzwerkpfade, die über das Dokument hinausreichen, werden abgelehnt, sofern Sie sie oben nicht erlauben. Ein über den Server geöffnetes Dokument bekommt nicht die Geschützte Ansicht von Word, öffnen Sie also nur Dokumente, die Sie auch selbst öffnen würden. Zum Melden einer Sicherheitslücke siehe [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
 
 ## 🔒 Was 1.x beibehält
 
-Ab 1.0 funktioniert Folgendes in jedem 1.x-Release weiter:
-
-- **Tool-Namen und ihre Argumente.** Neue Tools und neue optionale Argumente kommen hinzu; keines wird umbenannt, entfernt oder zur Pflicht gemacht.
-- **Die Felder dessen, was ein Tool zurückgibt.** Neue Felder können erscheinen; die vorhandenen behalten Namen und Bedeutung.
-- **Katalogmodus:** `word_describe`, `word_run` und `word_run_steps`, mit `$prev` und `$N` in Schritten.
-- **Die Einstellungen** unter [Erweiterte Konfiguration](#-erweiterte-konfiguration), nach Name, Wert und Standard.
-
-Was wegfallen soll, wird zuerst in seiner Beschreibung und in den Release Notes als veraltet markiert, funktioniert weiter und wird frühestens mit 2.0 entfernt.
-
-Nicht abgedeckt: der Wortlaut von Meldungen und Warnungen, die Makros in der VBA-Brücke (die Einstellung `WORD_VBA_BRIDGE` selbst ist abgedeckt), Erweiterungen für Add-ins von Drittanbietern, die sich nach dem Add-in richten, und was Word selbst von einer Version zur nächsten anders macht.
+Werkzeugnamen und ihre Argumente, die Felder, die ein Werkzeug zurückgibt, der Katalogmodus und die Einstellungen oben funktionieren in jedem 1.x-Release weiter. Neues kann hinzukommen. Was wegfallen soll, wird zuerst als veraltet markiert, funktioniert weiter und wird frühestens mit 2.0 entfernt. Der Wortlaut von Meldungen, die Makros selbst und Erweiterungen für Add-ins von Drittanbietern sind nicht abgedeckt.
 
 ## 🍎 macOS-Unterstützung
 
-Dieselben Tools, dieselben Argumente, dieselben Antworten. Was sich unterscheidet, ist, was die Skriptschnittstelle von Word für Mac erreicht, und wo sie etwas nicht erreicht, sagt das Tool es.
+Unter macOS funktionieren dieselben Werkzeuge. Wo die Skripte von Word für Mac nicht hinkommen, etwa bei Inhaltssteuerelementen, Antworten auf Kommentare, dem Gruppieren von Formen oder Absätzen von rechts nach links, springen die Makros des Servers ein, und ohne sie sagt das Werkzeug es.
 
-Nur über die [VBA-Brücke](#die-vba-brücke), da die Skriptschnittstelle von Word für Mac sie nicht erreicht (ohne die Brücke sagen die Tools es):
-
-- `word_insert_table_columns`, das Erstellen einer Formatvorlage und das Verknüpfen einer Formatvorlage mit einer Nummerierung
-- Absatzrichtung (von rechts nach links) und Tabstopps
-- Die Größe von Text in komplexer Schrift und die Farbe einer Unterstreichung
-- `quick_style` und `priority` einer Formatvorlage
-- Alternativtext einer frei schwebenden Form und die vertikale Position des Textes darin
-- Formen gruppieren und die Gruppierung aufheben (`word_group_shapes`, `word_ungroup_shape`) sowie die `members` einer Gruppe in `word_list_shapes`
-- Ein frei schwebendes Bild in einer Kopf- oder Fußzeile
-- Inhaltssteuerelemente (`word_list_content_controls` und die übrigen)
-- Felder in Fuß- und Endnoten, in ihren Text umgewandelt (`word_unlink_fields`)
-- Antworten auf Kommentare und ihr Erledigt-Status, Platzhaltersuchen und Text, der nach einer Formel am Ende des Dokuments eingefügt wird
-
-Kleinere Unterschiede:
-
-- Jede Änderung ist ein eigener Rückgängig-Schritt, da die Skriptschnittstelle von Word für Mac sie nicht gruppieren kann. Die Tools sagen das in ihren Ergebnissen. Eine Ersetzung über die [VBA-Brücke](#die-vba-brücke) ist ein einziger Schritt.
-- Beim ersten Laden der [VBA-Brücke](#die-vba-brücke) wird für etwa eine Sekunde ein Dokument aus ihrer Vorlage geöffnet, und die Vorlage und eine Sperrdatei bleiben im eigenen Ordner von Word.
-- Word für Mac läuft in einer Sandbox: Es schreibt nur innerhalb von `~/Library/Containers/com.microsoft.Word/Data/Documents` ohne Nachfrage, und Speichern an anderer Stelle kann Word nach Zugriff fragen lassen.
-- Word fragt Sie bei jeder Datei außerhalb seines eigenen Ordners. Deshalb legt `word_insert_picture` kurz eine Kopie in den Ordner von Word und liest sie dort. Beim ersten Mal fragt macOS möglicherweise einmal, ob die App, unter der der Server läuft, die Daten von Word verwenden darf.
-- `word_get_page_image` lässt Word kurz ein PDF neben dem Dokument speichern. Bei einem nie gespeicherten Dokument landet das PDF im eigenen Ordner von Word, und macOS stellt möglicherweise dieselbe Frage.
-- Word für Mac erstellt eine Tabelle nur im aktiven Dokument. Deshalb holt das Einfügen einer Tabelle ihr Dokument kurz nach vorne und gibt danach das zuvor aktive zurück.
+- Jede Änderung ist ein eigener Rückgängig-Schritt
+- Word für Mac läuft in einer Sandbox, daher kann Word beim Speichern außerhalb seines eigenen Ordners um Zugriff bitten, und macOS kann einmal fragen, ob die App des Servers die Daten von Word nutzen darf
+- Unter macOS 14 und neuer braucht die App, die den Server ausführt, Festplattenvollzugriff, damit die Makros geladen werden
 
 ## 🧩 Schwesterprojekte
 

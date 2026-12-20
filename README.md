@@ -45,7 +45,7 @@ https://github.com/user-attachments/assets/74cf44dc-807b-4fd1-9a39-36a8a9e1b414
 - **Every script** — Latin, East Asian (Chinese, Japanese, Korean) and complex-script (Arabic, Hebrew...) text each have their own font; grid spacing, ruby, emphasis marks, vertical text and full-width numbering are built in
 - **Styles first** — Every character and paragraph property can be set on a style as well as on text, so a document's look is defined once
 - **Equations** — From LaTeX or UnicodeMath, built by Word's own equation editor, numbered (1), (2)... at the right margin by fields that renumber themselves
-- **Sees the page** — `word_get_page_image` gives the model a picture of a page as Word lays it out, without capturing your screen
+- **Sees the page** — The model can look at a picture of a page as Word lays it out, without capturing your screen
 - **Safe by default** — Macros stay off while a document opens, and fields that reach outside the document are refused unless you allow them
 - **Windows and macOS** — The same tools, arguments and answers; where Word for Mac cannot do something, the tool says so
 
@@ -170,67 +170,19 @@ Just describe what you want in plain language — no code required.
 | **Pictures and shapes** | `caption each figure` · `wrap the text around it` · `behind the text` | Adds captions and cross-references, or floats pictures and shapes |
 | **Checking** | `check how each page looks` | Has the model look at the page images and correct the layout |
 
-## 🔍 Features in Detail
-
-### 🎯 Document Targeting
-
-`word_activate_document` chooses the document every later call works on, whichever window is in front. The choice is one value for the whole server, and a client such as Claude Desktop routes every conversation through one server, so pass `document` on each call when several conversations work at once. It applies to that call only and takes a full path or a file name. A document that is not open is an error, never a fallback to another one.
-
-### ✍️ Working Beside You
-
-Writes go through ranges, so your cursor and selection stay where they are. Each write scrolls the document's window to what it changed; with a second window on the document (View > New Window), the last one follows and the first stays where you are. To keep every window still, ask the assistant to stop following edits (it calls `word_follow_edits`), at any point of a conversation; `WORD_FOLLOW_EDITS=off` starts the server that way. On Windows on ARM (Word running as x64 under emulation), Word has been seen to end now and then in its own layout code after such scrolling in a document with section breaks (#44); it was not seen on an x64 PC in 18 rounds of the same steps. If Word ends that way for you, turn following off.
-
-Each tool call is one Undo step in Word on Windows when the document is the active one; otherwise the result says so under `undo`.
-
-### ✅ Answers You Can Trust
-
-Each write reads back what Word now holds. A result with `warnings` landed only in part, and the warnings say what did not. A result with `error` changed nothing unless it says otherwise.
-
-Every member and constant is checked against Microsoft's documentation ([docs/reference](https://github.com/ykuwai/ms-word-mcp/tree/main/docs/reference)), and what the documentation leaves unstated is measured on a real Word ([docs/PROBES.md](https://github.com/ykuwai/ms-word-mcp/blob/main/docs/PROBES.md)).
-
-### 🌏 Every Script
-
-- **Three fonts on all text** — Latin, East Asian and complex script are set separately
-- **East Asian layout** — spacing in grid lines, indents in character widths, line breaking rules, hanging punctuation, emphasis marks, vertical text, tate-chu-yoko (numbers set across in vertical text, `word_format_text`'s `horizontal_in_vertical`) and ruby (furigana) with `word_add_ruby`, taken off again with `word_remove_ruby`
-- **List numbering** — full-width digits, ①, 一, ア, 가, א, α, а and more
-
-### 🎨 Styles
-
-`word_set_style` defines any character and paragraph property on a style; `word_format_text` and `word_set_paragraph_format` take the same properties for the exceptions. The English built-in names ("Normal", "Heading 1", "TOC 1"...) work in every language of Word.
-
-Right-to-left text (Hebrew, Arabic): `direction: "right_to_left"` on paragraphs or on a style. Word keeps a paragraph's start or end alignment when its direction changes, so give `alignment` in the same call to choose the side; the result says when the side flipped. A style's new direction reaches the paragraphs that only have the style (Word keeps them as they were, writing the old direction on each; the server gives them the new one). Their language is marked with `word_set_language`, which sets Word's complex-script language for Hebrew and Arabic; a style cannot have one. A paragraph that starts with a number can lose the space after it: a right-to-left mark (U+200F) at the start of the text keeps it.
-
-### 🧮 Equations
-
-`word_insert_equation` takes LaTeX or UnicodeMath and has Word's own equation editor build it. With `numbered`, the number sits at the right margin and is a field, so inserting an equation renumbers the rest. `word_insert_inline_equation` puts one among a paragraph's words, at the start or end of its text or in place of a placeholder; `word_get_equation` and `word_set_equation` reach it by its place in the paragraph (`nth`). With `chapter`, numbered equations and captions (`word_insert_caption`) count within each chapter, (2.1) and Figure 2.1, the chapter's number taken from the numbered heading before them.
-
-### 🗂️ Content Controls
-
-`word_list_content_controls`, `word_insert_content_control`, `word_set_content_control` and `word_delete_content_control` read and write the tagged boxes that templates, forms and add-ins keep in a document: their text, tag, title and locks. A tag of tens of thousands of characters, as add-ins keep their data in, goes through whole. `word_insert_content_control` with `around` makes text already in the document a control's, formatting and all. On the Mac they go through the [VBA bridge](#the-vba-bridge), since Word for Mac's scripting has no content controls.
-
-`word_unlink_fields` turns fields into the text they show, formatted as it is: those of a type (`kind`) or whose code holds a text (`contains`), in the main text, the footnotes and the endnotes.
-
-### 🖼️ Shapes and Floating Pictures
-
-`word_insert_shape`, `word_insert_text_box`, `word_insert_line` and `word_insert_floating_picture` add objects with text wrapping, position, layer order, fill, line and text. `word_set_shape` changes them afterwards, crops and fades pictures, moves a picture between floating and in line, and anchors a shape to another paragraph (`anchor_to`). With `header_footer` they go in a header or footer instead, as a logo or a rule on every page (on the Mac a floating picture there goes through the [VBA bridge](#the-vba-bridge)).
-
-### 📄 Seeing a Page
-
-`word_get_page_image` returns a page as Word lays it out, so the model can check a layout that reading the text back cannot show. On Windows the page comes from Word directly. On macOS Word saves a PDF for a moment and the page is drawn from it. Neither captures the screen.
-
 ## ⚙️ Advanced Configuration
+
+Set these in the server's `env`.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `WORD_TOOL_MODE` | `catalog` | `catalog` lists three tools that reach the rest; `full` lists every tool. |
-| `WORD_FOLLOW_EDITS` | `on` | Scroll the document's window to each change. `word_follow_edits` turns it on or off while the server runs. |
-| `WORD_ALLOW_ACTIVE_FIELDS` | `off` | Allow fields that reach outside the document: INCLUDETEXT, INCLUDEPICTURE, INCLUDE, LINK, IMPORT, RD, EMBED, DATABASE, DDE, DDEAUTO, MACROBUTTON, PRINT, ASK, FILLIN. Off, `word_insert_field` refuses them and `word_update_fields` leaves the ones already in a document as they are. On, Word may stop and ask you about them in a dialog of its own, and the tool waits until you answer. |
-| `WORD_ALLOW_NETWORK_PATHS` | `off` | Allow files named by a network path (`\\server\share\...`). Off, they are refused: saving to one sends the document to that server, and even checking for the file connects to it with your credentials. |
-| `WORD_VBA_BRIDGE` | `on` | Load the server's VBA bridge into Word: a few macros that read paragraphs and find and replace in one call, and on the Mac give comments their replies and done state. Off, everything is read as before, more slowly, and on the Mac replying to or resolving a comment is refused. See [The VBA Bridge](#the-vba-bridge). |
-| `WORD_EXTENSIONS` | off | Load extensions for third-party Word add-ins, by name (`mendeley`), comma-separated, or `all`. Off by default. See [docs/EXTENSIONS.md](docs/EXTENSIONS.md). |
-| `WORD_MAC_FILES_DIR` | the document's folder | macOS: where Word writes the PDF a page picture is drawn from, for a moment. By default the document's own folder, or Word's own folder for a document never saved. |
-
-Set them in the server's `env`:
+| `WORD_TOOL_MODE` | `catalog` | `catalog` lists three tools (`word_describe`, `word_run`, `word_run_steps`) that reach all the others, which saves a large part of the context window. `full` lists every tool by its own name, for clients that approve or block tools one by one |
+| `WORD_FOLLOW_EDITS` | `on` | `off` leaves the window where you put it while the model writes. You can also ask the assistant to stop following edits at any point |
+| `WORD_ALLOW_ACTIVE_FIELDS` | `off` | `on` allows fields that reach outside the document, such as INCLUDETEXT, LINK and DDE |
+| `WORD_ALLOW_NETWORK_PATHS` | `off` | `on` allows files on network paths |
+| `WORD_VBA_BRIDGE` | `on` | Loads a few of the server's own macros into Word. They read and replace text much faster, and on macOS reach what Word for Mac's scripting cannot. `off` leaves them out |
+| `WORD_EXTENSIONS` | off | Loads support for third-party Word add-ins by name (`mendeley`), or `all`. See [EXTENSIONS.md](https://github.com/ykuwai/ms-word-mcp/blob/main/docs/EXTENSIONS.md) |
+| `WORD_MAC_FILES_DIR` | the document's folder | On macOS, where Word writes the PDF a page picture is drawn from, for a moment |
 
 ```json
 {
@@ -244,97 +196,21 @@ Set them in the server's `env`:
 }
 ```
 
-### The Tool List: Catalog Mode
-
-A client sends the description of every tool it lists with every request, and the descriptions of these tools come to about 180,000 characters. By default the server lists three tools instead, about 2,500 characters, and the model reaches the rest through them:
-
-| Tool | What it does |
-|---|---|
-| `word_describe` | With no names, the list of all the tools, one line each. With names, their full description and arguments. |
-| `word_run` | Runs one tool: `{"tool": "word_insert_paragraphs", "params": {...}}`. |
-| `word_run_steps` | Runs several in order, in one call. A step can use what an earlier one answered: `"$prev.key"` is the previous step's `key`, `"$2.inserted.0.index"` the second step's. The first step that fails ends the run and says why. |
-
-The tools themselves are the same. What catalog mode gives up is per-tool control in the client: approving or blocking a tool by its name applies to the three tools above rather than to each one. A client that relies on that sets `WORD_TOOL_MODE=full`.
-
-### When Word Is Busy
-
-Calls reach Word one at a time, in the order they were asked for. When Word has a dialog or menu open, a call waits up to 15 seconds for it to close and then answers that Word is busy. A call that is still running after 45 seconds on Windows or 69 on macOS is given up, and the server carries on with the next one. Tools that may take longer, a large find and replace for instance, stop in time and answer `complete: false` with a warning, so they can be called again.
-
-If Word is not running, `word_create_document` and `word_open_document` start it; other tools answer that it is not running.
-
-### The VBA Bridge
-
-Reading a paragraph over COM or Apple Events asks Word once for each property, and 200 paragraphs took 8 to 27 seconds. The server ships a Word template, `ms-word-mcp-bridge.dotm`, whose macros read them inside Word in one call. The macros are the source in [`WordMcpBridge.bas`](src/ms_word_mcp/backend/vba/WordMcpBridge.bas), and a test checks the template was built from it.
-
-| `word_get_paragraphs`, 200 paragraphs | Without the bridge | With it |
-|---|---|---|
-| Windows | 8.1 s; 11.7 s with `detail` | 0.28 s; 0.30 s with `detail` |
-| macOS | 6.9 s; 26.9 s with `detail` | 0.45 s; 0.53 s with `detail` |
-
-`word_find_replace` goes through it too: 3,000 matches are replaced in one call, in 2.4 s on Windows and 7.4 s on macOS, where one call used to get through 740 and 1,249 of them. On macOS it also brings wildcard searches, and the whole replacement becomes one Undo step.
-
-The answers are the same, and on the Mac `detail` now gives what Windows gives (a mixed paragraph's bold reads as mixed, theme and automatic colors as none). On the Mac the bridge also reaches what Word for Mac's scripting lacks: comments' replies and done state, adding table columns, creating a style, paragraph direction and tab stops, a complex-script size and an underline color, and a shape's alt text and vertical anchor.
-
-The first call that needs the template makes it a global template of the Word the server talks to, and the server takes it out again when it stops, so your Word is left as it was. On Windows it is added from the package with `AddIns.Add`. Word for Mac's scripting cannot add one, so the template is copied to Word's own folder, opened for a moment (which makes a new document from it), and that document's macro adds the template and is closed. If the bridge cannot be used, for instance because macros are turned off by policy, the tools read as before and `word_get_app_info` says why in `vba_bridge`; `vba_bridge_version` gives the template's version.
-
-On macOS 14 and later, writing in another app's folder needs the user's leave: the app the server runs under (a terminal for Claude Code, Claude itself for the Claude desktop app) needs Full Disk Access (System Settings > Privacy & Security > Full Disk Access), then a restart. Without it the bridge cannot be loaded, and `vba_bridge` says so and names the app.
-
 ### 🔒 Security
 
-The server runs on your computer with your permissions and talks to one local client over stdio; it opens no port and makes no network request of its own.
-
-An AI using these tools can read and change any document open in Word, open any file Word can open, and save or embed files wherever your account can write or read. Text inside a document, a web page or another tool's answer can try to steer the AI, so check what it does with documents you received from someone else, and approve its tool calls where that matters.
-
-What the server does about it:
-
-- Macros are disabled while it opens a document or creates one from a template. Word would otherwise run them. The document stays open with macros off.
-- The only macros it runs are its own, from the bridge template in the package, and they only do what the tools ask: read paragraphs, find and replace, work with comments, and on the Mac set the formatting its scripting cannot reach. `WORD_VBA_BRIDGE=off` leaves them out.
-- Fields that reach outside the document are refused and left alone unless you set `WORD_ALLOW_ACTIVE_FIELDS`.
-- Network paths are refused unless you set `WORD_ALLOW_NETWORK_PATHS`.
-- A new link goes to http, https, mailto or tel, or to a path relative to the document. A link the document already has is left as it is.
-
-What it does not do: a document opened through these tools does not get Word's Protected View, so open only documents you would open yourself.
-
-To report a vulnerability, see [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
+The server runs on your computer with your permissions. It opens no port and makes no network request of its own. An AI using it can read and change any document open in Word, and text inside a document can try to steer it, so check what it does with documents you received from someone else. Macros stay off while a document opens, the only macros the server runs are its own, and fields and network paths that reach outside the document are refused unless you allow them above. A document opened through the server does not get Word's Protected View, so open only documents you would open yourself. To report a vulnerability, see [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
 
 ## 🔒 What 1.x Keeps
 
-From 1.0, these keep working through every 1.x release:
-
-- **Tool names and their arguments.** New tools and new optional arguments are added; none is renamed, removed or made required.
-- **The fields of what a tool returns.** New fields may appear; the ones there keep their names and meaning.
-- **Catalog mode:** `word_describe`, `word_run` and `word_run_steps`, with `$prev` and `$N` in steps.
-- **The settings** in [Advanced Configuration](#-advanced-configuration), by name, value and default.
-
-Anything that is to go is first marked deprecated in its description and in the release notes, keeps working, and is removed no earlier than 2.0.
-
-Not covered: the wording of messages and warnings, the macros inside the VBA bridge (the `WORD_VBA_BRIDGE` setting itself is covered), extensions for third-party add-ins, which follow the add-in, and what Word itself does differently from one version to the next.
+Tool names and their arguments, the fields a tool returns, catalog mode and the settings above keep working through every 1.x release. New ones may be added. Anything that is to go is first marked deprecated, keeps working, and is removed no earlier than 2.0. The wording of messages, the macros themselves and extensions for third-party add-ins are not covered.
 
 ## 🍎 macOS Support
 
-The same tools, the same arguments, the same answers. What differs is what Word for Mac's scripting can reach, and where it cannot reach something the tool says so.
+The same tools work on macOS. Where Word for Mac's scripting cannot reach something, such as content controls, comment replies, grouping shapes or right-to-left paragraphs, the server's macros fill in, and without them the tool says so.
 
-Through the [VBA bridge](#the-vba-bridge) only, since Word for Mac's scripting cannot reach them (without it the tools say so):
-
-- `word_insert_table_columns`, creating a style, and linking a style to numbering
-- Paragraph direction (right to left) and tab stops
-- The size of complex-script text and the color of an underline
-- A style's `quick_style` and `priority`
-- Alt text on a floating shape, and where text sits from top to bottom in one
-- Grouping shapes and ungrouping them (`word_group_shapes`, `word_ungroup_shape`), and a group's `members` in `word_list_shapes`
-- A floating picture in a header or footer
-- Content controls (`word_list_content_controls` and the rest)
-- Fields in footnotes and endnotes, turned into their text (`word_unlink_fields`)
-- Replies to comments and their done state, wildcard searches, and text added after an equation that ends the document
-
-Smaller differences:
-
-- Each change is its own Undo step, because Word for Mac's scripting cannot group them. Tools say so in their results. A replacement through the [VBA bridge](#the-vba-bridge) is one step.
-- Loading the [VBA bridge](#the-vba-bridge) the first time opens a document made from its template for about a second, and leaves the template and a lock file in Word's own folder.
-- Word for Mac is sandboxed: it writes without asking only inside `~/Library/Containers/com.microsoft.Word/Data/Documents`, and saving elsewhere may make Word ask for access.
-- Word asks you about each file outside its own folder, so `word_insert_picture` puts a copy in Word's folder for a moment and reads it there. The first time, macOS may ask once whether the app the server runs in may use Word's data.
-- `word_get_page_image` has Word save a PDF next to the document for a moment. For a document never saved, the PDF goes in Word's own folder, and macOS may ask the same question.
-- Word for Mac makes a table only in the active document, so inserting a table brings its document forward for a moment and then gives the previously active one back.
+- Each change is its own Undo step
+- Word for Mac is sandboxed, so saving outside its own folder may make Word ask for access, and macOS may ask once whether the server's app may use Word's data
+- On macOS 14 and later, the app that runs the server needs Full Disk Access for the macros to load
 
 ## 🧩 Sister Projects
 
