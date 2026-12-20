@@ -231,3 +231,14 @@ def test_the_list_shows_what_must_be_given_first():
     assert line.startswith("word_set_shape(shape,")
     line = next(l for l in server.catalog_lines().splitlines() if l.startswith("word_insert_shape("))
     assert line.startswith("word_insert_shape(index, width, height, kind,")
+
+
+def test_initialize_names_the_version():
+    """A client sees the package's version in the handshake, on mcp 1.x and 2.x alike."""
+    from ms_word_mcp import __version__
+
+    lowlevel = getattr(server.mcp, "_lowlevel_server", None) or server.mcp._mcp_server
+    options = lowlevel.create_initialization_options()
+    assert options.server_name == "ms_word_mcp"
+    assert __version__
+    assert options.server_version == __version__

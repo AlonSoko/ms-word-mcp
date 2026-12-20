@@ -255,7 +255,14 @@ def test_save_as_onto_a_read_only_file_by_another_path_to_it_is_refused(word, tm
     mac.open_document(path, read_only=True, visible=True)
     word._doc = word.docs[path]
     link = tmp_path / "link"
-    link.symlink_to(tmp_path)
+    try:
+        link.symlink_to(tmp_path)
+    except OSError as exc:
+        # Windows without Developer Mode or admin rights: ERROR_PRIVILEGE_NOT_HELD.
+        # Any other failure is a real fault and fails the test.
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip(f"this account may not make symlinks: {exc}")
     with pytest.raises(ValueError, match="opened with read_only"):
         mac.save_document_as(str(link / "report.docx"), overwrite=True)
 
