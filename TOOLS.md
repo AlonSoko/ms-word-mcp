@@ -2,7 +2,7 @@
 
 By default the server lists three tools, and the model reaches these through
 them. Set `WORD_TOOL_MODE=full` to list every tool by its own name. See
-[the README](README.md#the-tool-list-catalog-mode).
+[the README](README.md#-advanced-configuration).
 
 Every tool that works on a document takes an optional `document` argument (a
 full path or file name), so a call lands in the document it names whatever
