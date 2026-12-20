@@ -9,4 +9,4 @@ Only the latest release and the `main` branch are supported. The project is
 pre-release, so fixes land there first.
 
 What the server protects against, and what it leaves to you, is in the
-[Security section of the README](README.md#security).
+[Security section of the README](README.md#-security).
