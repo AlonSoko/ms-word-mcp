@@ -20,7 +20,7 @@ Install
 1. Extract the archive into a folder of your own, for example ~/Tools. It
    holds one folder, @NAME@-offline, so this makes ~/Tools/@NAME@-offline:
 
-     mkdir -p ~/Tools && tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C ~/Tools
+     mkdir -p ~/Tools && tar -xzf @NAME@-@VERSION@-offline-@PLATFORM@.tar.gz -C ~/Tools
 
    run-@NAME@.sh finds the rest from where it is. A browser marks what it
    downloads as "from the internet", tar passes the mark on to every file it
@@ -28,6 +28,10 @@ Install
    once:
 
      xattr -dr com.apple.quarantine ~/Tools/@NAME@-offline
+
+   Upgrading from an earlier version: quit the MCP client and delete the old
+   ~/Tools/@NAME@-offline folder first. Extracting over it would leave the
+   old version's files beside the new ones.
 
 2. Run the check, in Terminal:
 

@@ -22,9 +22,13 @@ Install
    archive:
 
      if not exist C:\Tools mkdir C:\Tools
-     tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C C:\Tools
+     tar -xzf @NAME@-@VERSION@-offline-@PLATFORM@.tar.gz -C C:\Tools
 
    Any folder works; run-@NAME@.cmd finds the rest from where it is.
+
+   Upgrading from an earlier version: quit the MCP client and delete the old
+   C:\Tools\@NAME@-offline folder first. Extracting over it would leave the
+   old version's files beside the new ones.
 
 2. Run check.cmd. It checks Python, the server, its tools, the VBA bridge's
    template and the extensions, without Word and without a network, and ends

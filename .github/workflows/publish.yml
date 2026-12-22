@@ -5,12 +5,16 @@ name: Publish
 # platforms, the package on PyPI, then a GitHub release with the bundles.
 #
 # The release's notes are GitHub's, written from the pull requests merged since
-# the previous release, with the list of bundles under them.
+# the previous release, with the list of files under them: the three bundles
+# and the version's source code, each with the version in its name, and their
+# checksums.
 #
 # Run by hand with a tag, it makes the GitHub release and its bundles for a
 # version already on PyPI (nothing is published there again): for the tags
-# made before this workflow did, or to replace a release's bundles. A release
-# that exists keeps its notes and gets its bundles replaced.
+# made before this workflow did, or to replace a release's files. A release
+# that exists gets its files and the list of them replaced; the rest of its
+# notes stays. With "all" for the tag, it starts one such run for every release
+# tag, side by side, so one that fails can be run again on its own.
 #
 # The file name matters: PyPI's trusted publisher for this project names
 # publish.yml and the pypi environment.
@@ -21,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to make the GitHub release for, such as v1.0.0"
+        description: "Tag to make the GitHub release for, such as v1.0.0, or all for every release tag"
         type: string
         required: true
 
@@ -30,10 +34,41 @@ permissions:
 
 jobs:
   # ------------------------------------------------------------------ #
+  # By hand with "all": one run of this workflow for each release tag.
+  # Every other job is skipped in the run that starts them.
+  # ------------------------------------------------------------------ #
+  every-tag:
+    name: Start a run for every release tag
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'all'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REF: ${{ github.ref_name }}
+    steps:
+      - name: Start them
+        shell: bash  # with pipefail, so a failed listing stops here
+        run: |
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name' \
+                 | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          failed=""
+          for tag in $tags; do
+            echo "Starting $tag"
+            gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f tag="$tag" \
+              || failed="$failed $tag"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Not started:$failed"
+            exit 1
+          fi
+
+  # ------------------------------------------------------------------ #
   # Job 0: The tag, pyproject.toml and __init__.py name one version
   # ------------------------------------------------------------------ #
   version:
     name: The tag names the package's version
+    if: github.event_name == 'push' || inputs.tag != 'all'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -139,7 +174,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
 
   # ------------------------------------------------------------------ #
-  # Job 5: The GitHub release, with the bundles attached
+  # Job 5: The GitHub release, with the bundles and the source attached
   # ------------------------------------------------------------------ #
   release:
     name: GitHub release
@@ -160,6 +195,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.version.outputs.tag }}
+      # The scripts come from the commit this workflow runs on, so an earlier
+      # tag is released with today's.
+      - uses: actions/checkout@v4
+        with:
+          path: kit
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v4
         with:
           name: offline-bundles
@@ -168,24 +209,65 @@ jobs:
         run: |
           git fetch --quiet --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
           name=$(grep -m1 '^name = ' pyproject.toml | cut -d'"' -f2)
+
+          # The source of this version, from the tag, as one folder
+          # <name>-<version>; then the checksums of every file attached.
+          files="$name-$VERSION-offline-win-x64.tar.gz $name-$VERSION-offline-win-arm64.tar.gz $name-$VERSION-offline-macos-arm64.tar.gz $name-$VERSION-source.tar.gz"
+          git archive --format=tar.gz --prefix="$name-$VERSION/" -o "out/$name-$VERSION-source.tar.gz" "$TAG"
+          # Exactly these four, so nothing stray is attached or checksummed.
+          if [ "$(cd out && ls -- *.tar.gz | sort)" != "$(echo $files | tr ' ' '\n' | sort)" ]; then
+            echo "::error::out/ should hold exactly: $files"; ls out; exit 1
+          fi
+          (cd out && sha256sum -- $files > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          assets=$(for f in $files SHA256SUMS.txt; do echo "out/$f"; done)
+
+          later=""
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            later="Published to [PyPI](https://pypi.org/project/$name/$VERSION/) on $(git log -1 --format=%cs "$TAG"); this release and its files were added later."
+          fi
           {
-            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-              echo
-              echo "Published to [PyPI](https://pypi.org/project/$name/$VERSION/) on $(git log -1 --format=%cs "$TAG"); this release and its bundles were added later."
-            fi
-            echo
+            echo "<!-- files -->"
             echo "**Offline bundles**: Python 3.12 with the server and everything it needs installed, for a computer without a network or uv. Each has a README.txt with the steps."
             echo
-            echo "- \`$name-offline-win-x64.tar.gz\`: Windows x64"
-            echo "- \`$name-offline-win-arm64.tar.gz\`: Windows on ARM (Snapdragon PCs, Windows in Parallels on Apple silicon)"
-            echo "- \`$name-offline-macos-arm64.tar.gz\`: macOS on Apple silicon"
+            echo "- \`$name-$VERSION-offline-win-x64.tar.gz\`: Windows x64"
+            echo "- \`$name-$VERSION-offline-win-arm64.tar.gz\`: Windows on ARM (Snapdragon PCs, Windows in Parallels on Apple silicon)"
+            echo "- \`$name-$VERSION-offline-macos-arm64.tar.gz\`: macOS on Apple silicon"
             echo
-            echo "\`SHA256SUMS.txt\` has their checksums."
+            echo "**Source**: \`$name-$VERSION-source.tar.gz\`, this version's source code."
+            echo
+            echo "\`SHA256SUMS.txt\` has the checksums of these files."
+            echo "<!-- /files -->"
           } > bundles.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "The release $TAG exists: replacing its bundles, keeping its notes."
-            gh release upload "$TAG" out/*.tar.gz out/SHA256SUMS.txt --clobber
+            echo "The release $TAG exists: replacing its files and its list of them."
+            # The new notes first: a release whose notes have no file list
+            # (replace-file-list.py says how it is found) is not touched.
+            gh release view "$TAG" --json body -q .body > old-notes.md
+            rc=0; python3 kit/.github/scripts/replace-file-list.py old-notes.md bundles.md > notes.md || rc=$?
+            if [ "$rc" = 3 ]; then
+              echo "::error::The notes of $TAG have no file list to replace, so the release was left unchanged. Add the list's markers to the notes, then run this again."
+              exit 1
+            fi
+            [ "$rc" = 0 ] || exit "$rc"
+            # Then the files, the notes, and last the bundles of the earlier
+            # naming (no version in the name), which were rebuilt under the
+            # new one. Each step can be repeated, so if one fails, running
+            # this again finishes the job.
+            gh release upload "$TAG" $assets --clobber
+            gh release edit "$TAG" --notes-file notes.md
+            old=$(gh release view "$TAG" --json assets -q '.assets[].name' \
+                  | { grep -E "^$name-offline-(win-x64|win-arm64|macos-arm64)\.tar\.gz\$" || true; })
+            for asset in $old; do
+              echo "Removing $asset"
+              gh release delete-asset "$TAG" "$asset" --yes </dev/null
+            done
+            # The release must now hold exactly the new files.
+            have=$(gh release view "$TAG" --json assets -q '.assets[].name' | sort)
+            want=$(echo $files SHA256SUMS.txt | tr ' ' '\n' | sort)
+            if [ "$have" != "$want" ]; then
+              echo "::error::$TAG holds:"; echo "$have"; echo "::error::but should hold:"; echo "$want"; exit 1
+            fi
             exit 0
           fi
           # Release versions only (v1.2.3, not v1.2.3-rc1), in version order.
@@ -200,6 +282,6 @@ jobs:
           previous=$(echo "$tags" | grep -x -B1 -F "$TAG" | grep -v -x -F "$TAG" || true)
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" \
             ${previous:+-f previous_tag_name="$previous"} --jq .body > notes.md
-          cat bundles.md >> notes.md
-          gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag --latest="$latest" \
+          { echo; if [ -n "$later" ]; then echo "$later"; echo; fi; cat bundles.md; } >> notes.md
+          gh release create "$TAG" $assets --verify-tag --latest="$latest" \
             --title "$name $VERSION" --notes-file notes.md
