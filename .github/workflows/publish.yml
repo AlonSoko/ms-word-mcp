@@ -43,6 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      contents: read
     env:
       GH_TOKEN: ${{ github.token }}
       REF: ${{ github.ref_name }}
@@ -262,12 +263,13 @@ jobs:
               echo "Removing $asset"
               gh release delete-asset "$TAG" "$asset" --yes </dev/null
             done
-            # The release must now hold exactly the new files.
-            have=$(gh release view "$TAG" --json assets -q '.assets[].name' | sort)
-            want=$(echo $files SHA256SUMS.txt | tr ' ' '\n' | sort)
-            if [ "$have" != "$want" ]; then
-              echo "::error::$TAG holds:"; echo "$have"; echo "::error::but should hold:"; echo "$want"; exit 1
-            fi
+            # The release must now hold every new file. Another one, such as
+            # something attached by hand, is left and only named.
+            gh release view "$TAG" --json assets -q '.assets[].name' | sort > have.txt
+            echo $files SHA256SUMS.txt | tr ' ' '\n' | sort > want.txt
+            missing=$(comm -13 have.txt want.txt); other=$(comm -23 have.txt want.txt)
+            if [ -n "$other" ]; then echo "::warning::$TAG also holds:" $other; fi
+            if [ -n "$missing" ]; then echo "::error::$TAG lacks:" $missing; exit 1; fi
             exit 0
           fi
           # Release versions only (v1.2.3, not v1.2.3-rc1), in version order.

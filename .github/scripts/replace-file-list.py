@@ -30,7 +30,7 @@ with open(sys.argv[1], encoding="utf-8", newline="") as f:
     notes = f.read().replace("\r\n", "\n")
 with open(sys.argv[2], encoding="utf-8") as f:
     new = f.read().strip("\n")
-sys.stdout.reconfigure(encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 for pattern in PATTERNS:
     found = pattern.search(notes)
     if found:
